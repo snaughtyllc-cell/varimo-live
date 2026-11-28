@@ -253,6 +253,44 @@ describe("createJob posts multipart with files + count", () => {
     expect(seen.some((p) => p.phase === "create")).toBe(true);
   });
 
+  it("chunks an over-budget batch after direct upload returns 405, even when each video is small", async () => {
+    const files = [1, 2, 3].map(
+      (n) => new File([new Uint8Array(3_500_000)], `clip-${n}.mp4`, { type: "video/mp4" }),
+    );
+    let nextUpload = 0;
+    const chunks: Array<[string, number]> = [];
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      const path = String(url);
+      if (path === "/api/uploads/direct") return new Response(null, { status: 405 });
+      if (path === "/api/uploads") {
+        return Response.json({ upload_id: `up${++nextUpload}`, chunk_hint: 2_000_000 });
+      }
+      if (path.startsWith("/api/uploads/up")) {
+        chunks.push([path, (init?.body as ArrayBuffer).byteLength]);
+        return Response.json({});
+      }
+      if (path === "/api/jobs/from-uploads") {
+        const body = init?.body as FormData;
+        expect(body.get("upload_ids")).toBe("up1,up2,up3");
+        expect(body.get("count")).toBe("1");
+        expect(body.get("export_destination_id")).toBe("dance");
+        expect(body.getAll("files")).toHaveLength(0);
+        return Response.json({ job_id: "aggregate-job", sources: [] }, { status: 201 });
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    });
+
+    const result = await api.createJob(files, 1, true, "fast", false, "none", "", undefined, "dance");
+    expect(result.job_id).toBe("aggregate-job");
+    expect(fetchMock.mock.calls.filter(([url]) => String(url) === "/api/jobs/from-uploads")).toHaveLength(1);
+    expect(chunks).toEqual(
+      [1, 2, 3].flatMap((n) => [
+        [`/api/uploads/up${n}?offset=0`, 2_000_000],
+        [`/api/uploads/up${n}?offset=2000000`, 1_500_000],
+      ]),
+    );
+  });
+
   it("retries a dropped chunked upload then starts the job", async () => {
     const f = new File([new Uint8Array(4_000_000)], "a.mp4", { type: "video/mp4" });
     let offset0 = 0;

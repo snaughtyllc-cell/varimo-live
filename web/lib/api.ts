@@ -144,6 +144,9 @@ export const getDiagnostics = () => fetch("/api/diagnostics").then(json<Diagnost
 
 /** RunPod's HTTP proxy often drops multipart bodies above a few MB — chunk instead. */
 const CHUNK_THRESHOLD = 3_500_000;
+// Next's proxy buffers at most 10 MB by default. Leave room for multipart
+// boundaries, filenames and form fields before using the inline fallback.
+const INLINE_MEDIA_BUDGET = 8_000_000;
 const CHUNK_SIZE = 2_000_000;
 const CHUNK_RETRIES = 4;
 
@@ -488,7 +491,9 @@ export async function createJob(
     }
   }
 
-  const needsChunk = files.some((f) => f.size > CHUNK_THRESHOLD);
+  const inlineMediaBytes = [...files, ...soundFiles].reduce((sum, f) => sum + f.size, 0);
+  const needsChunk =
+    inlineMediaBytes > INLINE_MEDIA_BUDGET || files.some((f) => f.size > CHUNK_THRESHOLD);
   if (!needsChunk) {
     report("chunk", 0, files[0] ?? null, 0, files.reduce((sum, f) => sum + f.size, 0) || 1);
     const fd = new FormData();

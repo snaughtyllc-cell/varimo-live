@@ -1,0 +1,56 @@
+clip_06079899.mp4 786x1396 29.04255319148936 dur=25.07 trim=None sp=None crop=None crf=None
+clip_11528355.mp4 804x1428 23.317725752508363 dur=24.92 trim=None sp=None crop=None crf=None
+clip_44457283.mp4 868x1542 24.0 dur=23.25 trim=None sp=None crop=None crf=None
+clip_450a1191.mp4 912x1620 28.928571428571427 dur=25.20 trim=None sp=None crop=None crf=None
+clip_66cc6f08.mp4 946x1682 25.0 dur=22.80 trim=None sp=None crop=None crf=None
+clip_8b46f3c6.mp4 796x1414 24.916805324459233 dur=24.04 trim=None sp=None crop=None crf=None
+clip_befd2918.mp4 864x1536 29.054794520547944 dur=24.33 trim=None sp=None crop=None crf=None
+clip_c7c8782d.mp4 824x1464 24.877250409165303 dur=24.44 trim=None sp=None crop=None crf=None
+clip_e3143768.mp4 786x1396 29.59514170040486 dur=24.70 trim=None sp=None crop=None crf=None
+clip_e8a4d58e.mp4 916x1628 29.44 dur=25.00 trim=None sp=None crop=None crf=None
+---
+ 20 clip_06079899.mp4 clip_e3143768.mp4  <<
+ 21 clip_11528355.mp4 clip_8b46f3c6.mp4  <<
+ 23 clip_06079899.mp4 clip_44457283.mp4  <<
+ 23 clip_11528355.mp4 clip_c7c8782d.mp4  <<
+ 23 clip_44457283.mp4 clip_66cc6f08.mp4  <<
+ 24 clip_44457283.mp4 clip_e3143768.mp4
+ 24 clip_450a1191.mp4 clip_e8a4d58e.mp4
+ 24 clip_8b46f3c6.mp4 clip_c7c8782d.mp4
+ 24 clip_befd2918.mp4 clip_e3143768.mp4
+ 24 clip_befd2918.mp4 clip_e8a4d58e.mp4
+ 25 clip_06079899.mp4 clip_66cc6f08.mp4
+ 25 clip_06079899.mp4 clip_befd2918.mp4
+ 25 clip_450a1191.mp4 clip_befd2918.mp4
+ 25 clip_8b46f3c6.mp4 clip_befd2918.mp4
+ 25 clip_befd2918.mp4 clip_c7c8782d.mp4
+ 25 clip_e3143768.mp4 clip_e8a4d58e.mp4
+ 26 clip_06079899.mp4 clip_e8a4d58e.mp4
+ 26 clip_11528355.mp4 clip_450a1191.mp4
+ 26 clip_11528355.mp4 clip_befd2918.mp4
+ 26 clip_44457283.mp4 clip_befd2918.mp4
+ 26 clip_44457283.mp4 clip_e8a4d58e.mp4
+ 26 clip_450a1191.mp4 clip_e3143768.mp4
+ 26 clip_66cc6f08.mp4 clip_e3143768.mp4
+ 27 clip_06079899.mp4 clip_450a1191.mp4
+ 27 clip_06079899.mp4 clip_8b46f3c6.mp4
+ 27 clip_06079899.mp4 clip_c7c8782d.mp4
+ 27 clip_450a1191.mp4 clip_8b46f3c6.mp4
+ 27 clip_450a1191.mp4 clip_c7c8782d.mp4
+ 27 clip_66cc6f08.mp4 clip_befd2918.mp4
+ 27 clip_66cc6f08.mp4 clip_e8a4d58e.mp4
+ 27 clip_c7c8782d.mp4 clip_e3143768.mp4
+ 28 clip_06079899.mp4 clip_11528355.mp4
+ 28 clip_11528355.mp4 clip_e3143768.mp4
+ 28 clip_11528355.mp4 clip_e8a4d58e.mp4
+ 28 clip_44457283.mp4 clip_450a1191.mp4
+ 28 clip_450a1191.mp4 clip_66cc6f08.mp4
+ 28 clip_8b46f3c6.mp4 clip_e3143768.mp4
+ 28 clip_c7c8782d.mp4 clip_e8a4d58e.mp4
+ 29 clip_11528355.mp4 clip_44457283.mp4
+ 29 clip_44457283.mp4 clip_8b46f3c6.mp4
+ 29 clip_44457283.mp4 clip_c7c8782d.mp4
+ 29 clip_66cc6f08.mp4 clip_8b46f3c6.mp4
+ 29 clip_8b46f3c6.mp4 clip_e8a4d58e.mp4
+ 30 clip_11528355.mp4 clip_66cc6f08.mp4
+ 30 clip_66cc6f08.mp4 clip_c7c8782d.mp4

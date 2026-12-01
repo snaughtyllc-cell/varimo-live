@@ -1,0 +1,24 @@
+{
+ "label": "new-5b-branch",
+ "copies": 10,
+ "vs_source": {
+  "n": 10,
+  "min": 26,
+  "p10": 26,
+  "median": 29,
+  "mean": 28.3,
+  "max": 30,
+  "under24": 0,
+  "under19": 0
+ },
+ "peer_pairs": {
+  "n": 45,
+  "min": 20,
+  "p10": 23,
+  "median": 26,
+  "mean": 26.2,
+  "max": 30,
+  "under24": 5,
+  "under19": 0
+ }
+}

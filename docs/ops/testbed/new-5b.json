@@ -1,0 +1,24 @@
+{
+ "label": "new-5b",
+ "copies": 10,
+ "vs_source": {
+  "n": 10,
+  "min": 27,
+  "p10": 27,
+  "median": 28,
+  "mean": 28.1,
+  "max": 30,
+  "under24": 0,
+  "under19": 0
+ },
+ "peer_pairs": {
+  "n": 45,
+  "min": 18,
+  "p10": 21,
+  "median": 26,
+  "mean": 25.3,
+  "max": 29,
+  "under24": 12,
+  "under19": 1
+ }
+}

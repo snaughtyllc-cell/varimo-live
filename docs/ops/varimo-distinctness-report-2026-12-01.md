@@ -77,3 +77,32 @@ The mix fires only when a peer miss happens. Ten copies made at once are unaffec
 - `testbed/review3/compare_three_current.mp4` — original / ordinary copy / pixel-mix copy, labelled, side by side
 - `testbed/review3/flicker_current.mp4` — 50% blend flip between the two copies, easiest way to see it
 - `testbed/review2/{a_off,b_on}/` — the 6 s render pairs these came from, with manifests
+
+## Correction: blocks replaced by geometry
+
+The block plate above was measured on one metric and shipped before anyone looked at a frame. It was wrong. Block shuffle always leaves a visible grid, and small blocks carry full-detail texture: high-frequency energy was 5.9x the source. Two independent visual reviews (Gemini 3.8 flash and Opus 5.5, both working from matched frames and face crops) ranked it last, as "sandpaper", "filtered", "not a phone clip".
+
+The separator is now geometric, applied only on a peer-fail retry:
+
+1. overscan 5.5-6.5%, so the frame edges move outside the output
+2. off-centre lens warp, k1 0.03-0.055
+3. unsharp 0.7-0.95 to repay the resample
+4. crop the overscan back, centred on the warp centre
+
+| | blocks | geometry |
+|---|---|---|
+| bits apart | 39 | 20 |
+| after re-encode | 37 | 19 |
+| skin error | 12.8 | 10.0 |
+| Mbps | 16.5 | 5.8 |
+| high-frequency vs source | 5.93x | 1.05x |
+
+20 bits is still above TikFusion's own median of 15 across 51 of its pairs. Lower bits costs nothing here: the old version was triple the reference, not just above it.
+
+A side effect worth having: rotation used to leave black corners because the crop ran before the warp. Overscan now runs first and the inscribed crop last, which fixes that for the existing rotate axis too.
+
+Seen by eye: the 2% version passes as an ordinary front-camera clip with no halos, and nothing beats the source on sharpness — the warp masks resample loss, it does not add detail.
+
+## Still unverified
+- Motion. Every review used stills. Sharpening and warp can shimmer frame to frame, so play a full clip before trusting this.
+- The 4K source. The run aborted mid-batch; the LaCie has real 4K HEVC 60p if it needs redoing.

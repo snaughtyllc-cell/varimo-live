@@ -152,4 +152,4 @@ Both reviewers are now run on 12 frames per rung, original beside copy, across t
 
 **Cause.** `geo_overscan` was drawn only inside `_try_peer_strong`. A copy that passed the peer gate on its first attempt carried none, so its crop ran off the picture and the encode left a 1px black line. Nine percent happened to survive because its crop pulls in far enough; 12% did not.
 
-**Fix** (`e30`-era commit): every copy now gets `GEO_EDGE_MARGIN` (0.024) when the geometry separator is active; the retry still overrides it with its own fitted value. Re-measured after: edge luma tracks its interior to within 1–3 on every frame, 9% and 12% alike, and SSIM distinctness is unchanged (0.396 vs 0.398 — the overscan is a resample, not a blur). Re-scrubbed 12% both reviewers pass it.
+**Fix** (`baab9b3`): every copy now gets `GEO_EDGE_MARGIN` (0.024) when the geometry separator is active; the retry still overrides it with its own fitted value. Re-measured after: edge luma tracks its interior to within 1–3 on every frame, 9% and 12% alike, and SSIM distinctness is unchanged (0.396 vs 0.398 — the overscan is a resample, not a blur). Re-scrubbed 12% both reviewers pass it.

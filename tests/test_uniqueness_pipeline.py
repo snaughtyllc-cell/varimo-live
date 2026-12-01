@@ -1137,9 +1137,11 @@ def test_peer_enforce_pixel_mix_attempt_runs_once(monkeypatch, tmp_path):
     video = manifest.variants[1].params["video"]
     # Framing is untouched so the face stays the same size as the source.
     assert video["crop_keep"] == 0.9
-    assert 0.2 <= video["pixel_mix"] <= 0.35
-    assert video["noise_seed"] > 0
-    assert video["pixel_block"] in (2, 3)
+    assert video["crop_keep"] == 0.9
+    assert 0.40 <= video["warp_cx"] <= 0.48
+    assert 0.05 <= video["geo_overscan"] <= 0.07
+    assert 0.03 <= video["warp_k1"] <= 0.055
+    assert 0.7 <= video["unsharp"] <= 0.95
     assert manifest.variants[1].escalated is True
 
 
@@ -1159,12 +1161,12 @@ def test_peer_enforce_legacy_pushes_crop_when_pixel_mix_off(monkeypatch, tmp_pat
     )
     cfg = _cfg(
         tmp_path, count=2, auto_tune=True, allow_creative_escalate=True,
-        peer_gate="enforce", pixel_mix=False,
+        peer_gate="enforce", geo_separator=False,
     )
     manifest = pipeline.run(cfg)
     v2 = manifest.variants[1]
     assert v2.params["video"]["crop_keep"] == 0.78
-    assert "pixel_mix" not in v2.params["video"]
+    assert "geo_overscan" not in v2.params["video"]
     assert "shufflepixels" not in v2.ffmpeg_cmd
 
 
@@ -1237,8 +1239,8 @@ def test_spaced_canvas_never_repeats_a_size():
     assert len(set(sizes)) == len(sizes), f"duplicate canvas size: {sizes}"
 
 
-def test_pixel_mix_is_seeded_and_off_by_default():
-    """The filtergraph emits a seeded shuffle blend only when pixel_mix is set."""
+def test_geo_separator_is_seeded_and_off_by_default():
+    """The filtergraph emits overscan + warp + inscribed crop only when asked."""
     from variant_maker import filtergraph
     from variant_maker.probe import ColorTags, SourceInfo
     from variant_maker.platforms import get_platform
@@ -1251,13 +1253,15 @@ def test_pixel_mix_is_seeded_and_off_by_default():
         "speed": 1.0, "trim_s": 0.0, "trim_end_s": 0.0, "crf": 21, "gop": 60,
     }, "audio": {}}
 
-    plain = filtergraph.build_video_filters(params, src, get_platform("none"))
-    assert "shufflepixels" not in plain
+    plat = get_platform("reels")
+    plain = filtergraph.build_video_filters(params, src, plat)
+    assert "lenscorrection" not in plain
 
-    mixed = filtergraph.build_video_filters(
-        {"video": {**params["video"], "pixel_mix": 0.27, "pixel_block": 2, "noise_seed": 4242}},
-        src, get_platform("none"),
+    geo = filtergraph.build_video_filters(
+        {"video": {**params["video"], "geo_overscan": 0.06,
+                   "warp_k1": 0.045, "warp_cx": 0.44, "warp_cy": 0.46}},
+        src, plat,
     )
-    assert "shufflepixels=m=block:w=2:h=2:s=4242" in mixed
-    assert "all_opacity=0.270" in mixed
-    assert mixed.endswith("format=yuv420p")
+    assert "scale=1144:2034:flags=lanczos" in geo
+    assert "lenscorrection=cx=0.4400:cy=0.4600:k1=0.045000:k2=0" in geo
+    assert "crop=1080:1920:(iw-1080)*0.4400:(ih-1920)*0.4600" in geo

@@ -42,10 +42,9 @@ DEFAULT_MIN_BITS_VS_PEERS = uniqueness.MIN_PEER_BITS
 # biggest fingerprint lever; a collision wastes it, so the draw is spaced.
 JITTER_BAND = (0.72, 0.90)
 JITTER_MIN_GAP = 0.02
-# Blend opacity for the shuffle plate on a peer-fail retry. 0.25 measured 53 bits
-# against a 20-bit pair at 23 dB PSNR / 0.89 thumbnail SSIM; above ~0.4 it reads
-# as grit on skin.
-PIXEL_MIX_BAND = (0.22, 0.32)
+# Overscan for the geometry separator. 6% covers the 0.03-0.055 warp's black
+# corners with room to spare; the sharpen repays the resample loss.
+GEO_OVERSCAN_BAND = (0.055, 0.065)
 # Fast daily packs: one medium encode, then escalate. Five-step bisection on a
 # 720 talking-head that sits at 23 bits is how a Fast 20 hit executionTimeout.
 FAST_TUNE_MAX_ITERS = 1
@@ -252,7 +251,7 @@ def run(config: dict, *, on_event=None) -> Manifest:
     # legacy: old demo behaviour, talking head exempt, peer only recorded.
     peer_enforce = str(config.get("peer_gate", "enforce")).strip().lower() == "enforce"
     # Peer-fail retries separate with a low-opacity pixel mix instead of a face-zoom.
-    pixel_mix_on = bool(config.get("pixel_mix", True))
+    geo_on = bool(config.get("geo_separator", True))
     peer_gate = peer_enforce or shot_kind != "talking_head"
 
     def _name(vseed: int) -> str:
@@ -557,9 +556,9 @@ def run(config: dict, *, on_event=None) -> Manifest:
             video = dict(params.get("video") or {})
             # A twin copy is fixed geometrically, not by another push-in: keep the
             # original crop framing so the face does not change size. The separator
-            # is the pixel mix below. (0.78 face-zoom kept the face bigger than the
-            # source; it is still used when pixel mix is off.)
-            if not pixel_mix_on:
+            # is an overscan + warp + sharpen pass below. (0.78 face-zoom kept the
+            # face bigger than the source; it is still used when that is off.)
+            if not geo_on:
                 video["crop_keep"] = (
                     0.78 if shot_kind == "talking_head"
                     else min(0.84, float(video.get("crop_keep") or 0.84))
@@ -570,9 +569,14 @@ def run(config: dict, *, on_event=None) -> Manifest:
                 video["crop_hand_amp_y"] = 0.0
             else:
                 prng = random.Random(int(vseed) ^ 0x9E7C1E)
-                video["pixel_mix"] = round(prng.uniform(*PIXEL_MIX_BAND), 3)
-                video["pixel_block"] = prng.choice((2, 2, 3))
-                video["noise_seed"] = prng.randrange(1, 2 ** 31)
+                # Geometry, not a pixel plate: overscan + off-centre warp, then
+                # crop the overscan back, plus a sharpen to cover the resample.
+                # Gemini and Opus both ranked this over the block versions.
+                video["geo_overscan"] = round(prng.uniform(*GEO_OVERSCAN_BAND), 4)
+                video["warp_k1"] = round(prng.uniform(0.03, 0.055), 4)
+                video["warp_cx"] = round(prng.uniform(0.40, 0.48), 3)
+                video["warp_cy"] = round(prng.uniform(0.43, 0.50), 3)
+                video["unsharp"] = round(prng.uniform(0.7, 0.95), 2)
                 video["crop_hand_amp_x"] = 0.0
                 video["crop_hand_amp_y"] = 0.0
             params = {**params, "video": video}

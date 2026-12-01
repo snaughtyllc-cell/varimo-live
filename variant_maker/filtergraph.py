@@ -406,6 +406,16 @@ def build_video_filters(params: dict, src: SourceInfo, platform: Platform) -> st
                 parts.append(f"scale={rw}:{rh}:flags={flags}")
                 parts.append(f"scale={platform.width}:{platform.height}:flags={flags}")
 
+    # Overscan for the geometry stage. rotate/lenscorrection fill their corners
+    # with black, and the earlier crop cannot remove them because it runs first.
+    # Scale up by geo_overscan, then crop back after the warp (_geo_inscribed).
+    geo_pct = float(v.get("geo_overscan") or 0.0)
+    if geo_pct > _EPS and platform.width and platform.height:
+        parts.append(
+            f"scale={int(platform.width * (1 + geo_pct)) // 2 * 2}:"
+            f"{int(platform.height * (1 + geo_pct)) // 2 * 2}:flags=lanczos"
+        )
+
     # Vertical keystone after rebuild, before rotate. |A| < 0.002 is a no-op.
     # Positive A magnifies the top. Negative A magnifies the bottom.
     stone = keystone_filter(float(v.get("keystone_a") or 0.0))
@@ -417,8 +427,19 @@ def build_video_filters(params: dict, src: SourceInfo, platform: Platform) -> st
         parts.append(f"rotate={math.radians(v['rotate_deg']):.6f}:fillcolor=black")
 
     warp = float(v.get("warp_k1") or 0.0)
+    wx = float(v.get("warp_cx") if v.get("warp_cx") is not None else 0.5)
+    wy = float(v.get("warp_cy") if v.get("warp_cy") is not None else 0.5)
     if abs(warp) >= _WARP_MIN:
-        parts.append(f"lenscorrection=cx=0.5:cy=0.5:k1={warp:.6f}:k2=0")
+        parts.append(f"lenscorrection=cx={wx:.4f}:cy={wy:.4f}:k1={warp:.6f}:k2=0")
+
+    # Crop the overscan back off, centred on the warp centre. The warp's own
+    # pixels beyond the frame edge are black, so this is what makes the geometry
+    # safe: the frame ends inside real picture.
+    if geo_pct > _EPS and platform.width and platform.height:
+        parts.append(
+            f"crop={platform.width}:{platform.height}:(iw-{platform.width})*{wx:.4f}:"
+            f"(ih-{platform.height})*{wy:.4f}"
+        )
 
     # color (always emitted — this is the color stage). Saturation stays 1.0 here;
     # ffmpeg eq sat is an RGB 601 round-trip that tints every clip olive.
@@ -474,21 +495,6 @@ def build_video_filters(params: dict, src: SourceInfo, platform: Platform) -> st
         parts.append("format=yuv420p")
         chain = ",".join(parts)
 
-    # Pixel mix: shuffle a copy of the finished frame and blend it back over the
-    # untouched one at low opacity. shufflepixels permutes blocks globally, which
-    # alone reads as noise (11 dB PSNR, thumbnail SSIM 0.15); at 25% it keeps
-    # 23 dB and 0.89 against the original while still separating copy pairs hard.
-    # Only paid on peer-fail retries, so a clean pack is untouched.
-    mix = float(v.get("pixel_mix") or 0.0)
-    if mix > _EPS:
-        block = max(1, int(v.get("pixel_block") or 2))
-        seed = int(v.get("noise_seed") or 0) & 0xFFFFFFFF
-        opacity = min(1.0, max(0.05, mix))
-        return (
-            f"{chain},split[pm_main][pm_s];"
-            f"[pm_s]shufflepixels=m=block:w={block}:h={block}:s={seed},format=yuv420p[pm_p];"
-            f"[pm_p][pm_main]blend=all_mode=normal:all_opacity={opacity:.3f},format=yuv420p"
-        )
     return chain
 
 

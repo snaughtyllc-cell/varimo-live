@@ -219,7 +219,7 @@ def test_escalate_look_fail_keeps_medium(monkeypatch, tmp_path):
     monkeypatch.setattr(
         pipeline.uniqueness, "score_uniqueness",
         lambda src_path, variant_path, target=None: _ok_score(
-            20 / 64, bits=20, status="below_target",
+            16 / 64, bits=16, status="below_target",
         ),
     )
     cfg = _cfg(tmp_path, uniq_strengths=[1.0], allow_creative_escalate=True)
@@ -230,7 +230,7 @@ def test_escalate_look_fail_keeps_medium(monkeypatch, tmp_path):
     assert record.look_status == "ok"
     assert record.uniqueness_status == "below_target"
     assert record.status == "ok"
-    assert record.uniqueness == 20 / 64
+    assert record.uniqueness == 16 / 64
 
 
 def test_stays_below_target_when_escalate_disabled(monkeypatch, tmp_path):
@@ -239,7 +239,7 @@ def test_stays_below_target_when_escalate_disabled(monkeypatch, tmp_path):
     monkeypatch.setattr(
         pipeline.uniqueness, "score_uniqueness",
         lambda src_path, variant_path, target=None: _ok_score(
-            20 / 64, bits=20, status="below_target",
+            16 / 64, bits=16, status="below_target",
         ),
     )
     cfg = _cfg(tmp_path, uniq_strengths=[1.0], allow_creative_escalate=False)
@@ -259,8 +259,8 @@ def test_twenty_bits_on_first_pass_still_escalates(monkeypatch, tmp_path):
     def fake_score(src_path, variant_path, target=None):
         n["scores"] += 1
         if n["scores"] == 1:
-            return _ok_score(20 / 64, bits=20, status="below_target")
-        return _ok_score(24 / 64, bits=24, status="ok")
+            return _ok_score(16 / 64, bits=16, status="below_target")
+        return _ok_score(18 / 64, bits=18, status="ok")
 
     monkeypatch.setattr(pipeline.uniqueness, "score_uniqueness", fake_score)
     cfg = _cfg(tmp_path, allow_creative_escalate=True)
@@ -274,7 +274,7 @@ def test_twenty_bits_on_first_pass_still_escalates(monkeypatch, tmp_path):
     assert record.params["video"]["keystone_a"] == 0.04
     assert record.uniqueness_status == "ok"
     assert record.status == "ok"
-    assert record.uniqueness == 24 / 64
+    assert record.uniqueness == 18 / 64
 
 
 def test_bottom_tilt_raise_keeps_the_same_side(monkeypatch, tmp_path):
@@ -297,8 +297,8 @@ def test_bottom_tilt_raise_keeps_the_same_side(monkeypatch, tmp_path):
     def fake_score(src_path, variant_path, target=None):
         n["scores"] += 1
         if n["scores"] == 1:
-            return _ok_score(22 / 64, bits=22, status="below_target")
-        return _ok_score(24 / 64, bits=24, status="ok")
+            return _ok_score(17 / 64, bits=17, status="below_target")
+        return _ok_score(18 / 64, bits=18, status="ok")
 
     monkeypatch.setattr(pipeline.uniqueness, "score_uniqueness", fake_score)
     manifest = pipeline.run(_cfg(tmp_path, uniq_strengths=[1.0], allow_creative_escalate=True))
@@ -317,8 +317,8 @@ def test_nineteen_after_escalate_ships(monkeypatch, tmp_path):
     def fake_score(src_path, variant_path, target=None):
         n["scores"] += 1
         if n["scores"] == 1:
-            return _ok_score(20 / 64, bits=20, status="below_target")
-        return _ok_score(19 / 64, bits=19, status="below_target")
+            return _ok_score(16 / 64, bits=16, status="below_target")
+        return _ok_score(16 / 64, bits=16, status="below_target")
 
     monkeypatch.setattr(pipeline.uniqueness, "score_uniqueness", fake_score)
     cfg = _cfg(tmp_path, allow_creative_escalate=True)
@@ -331,7 +331,7 @@ def test_nineteen_after_escalate_ships(monkeypatch, tmp_path):
     assert record.quality.get("keystone_escalated") is False
     assert record.uniqueness_status == "below_target"
     assert record.status == "ok"
-    assert record.uniqueness == 19 / 64
+    assert record.uniqueness == 16 / 64
 
 
 def test_below_floor_does_not_ship_as_ok(monkeypatch, tmp_path):
@@ -340,7 +340,7 @@ def test_below_floor_does_not_ship_as_ok(monkeypatch, tmp_path):
     monkeypatch.setattr(
         pipeline.uniqueness, "score_uniqueness",
         lambda src_path, variant_path, target=None: _ok_score(
-            12 / 64, bits=12, status="below_target",
+            12 / 64, bits=12, status="below_floor",
         ),
     )
     cfg = _cfg(tmp_path, uniq_strengths=[1.0], allow_creative_escalate=False)
@@ -356,7 +356,7 @@ def test_nineteen_bits_still_ships_as_ok(monkeypatch, tmp_path):
     monkeypatch.setattr(
         pipeline.uniqueness, "score_uniqueness",
         lambda src_path, variant_path, target=None: _ok_score(
-            19 / 64, bits=19, status="below_target",
+            16 / 64, bits=16, status="below_target",
         ),
     )
     cfg = _cfg(tmp_path, uniq_strengths=[1.0], allow_creative_escalate=False)
@@ -364,7 +364,7 @@ def test_nineteen_bits_still_ships_as_ok(monkeypatch, tmp_path):
     record = manifest.variants[0]
     assert record.uniqueness_status == "below_target"
     assert record.status == "ok"
-    assert record.uniqueness == 19 / 64
+    assert record.uniqueness == 16 / 64
 
 
 def test_look_first_one_encode_no_escalate(monkeypatch, tmp_path):

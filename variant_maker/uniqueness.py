@@ -1,9 +1,9 @@
 """Local video uniqueness scorer: TikFusion-aligned SSIM "bits" via ffmpeg.
 
-Samples 3 frames at 25% / 50% / 75% of duration, scales to a fixed size, runs
-ffmpeg SSIM per pair, then converts like TikFusion:
+Samples seven positions (10–90% of duration), scales to a fixed size, runs
+ffmpeg SSIM per pair, then converts like TikFusion on the weakest one:
 
-    bits = round((1 - mean_ssim) * 64)
+    bits = round((1 - weakest_ssim) * 64)
 
 Higher bits = more different. This improves local duplicate-resilience tuning;
 it does not guarantee platform accept rates. The SSIM canvas follows the source
@@ -30,22 +30,33 @@ METRIC_VERSION = "ssim_bits_v1"
 # buy 55% on a still face. AQMTp-class stills that fill 576 stay ~18 bits on
 # signed medium. Shade overlays are rejected (lookaqmtp). Look-first gates
 # actual frames (`look.py`); do not treat these bits as a look check.
-# Not Pixel AI scramble.
+# Not Pixel AI scramble. METRIC_VERSION stays on v1: the scale and conversion
+# are unchanged, only *which* sample drives it moved from the mean to the
+# weakest, so old and new numbers stay readable side by side.
 # Raising the gate to 32 previously forced strong on a whole Fast 20-pack.
 # Local uniqueness gate only — not a platform verdict.
-TARGET_BITS = 24
-DEFAULT_TARGET = TARGET_BITS / 64.0  # 24/64 = 0.375
-# Not a skip-escalate shortcut. Hunt 24 first (medium, then one strong).
-# Only *after* that hunt: 19 bits (~30% UI) still ships as below_target.
-# Under 19 is below TikFusion's ~18-bit / ~28% floor — do not push those files.
-FLOOR_BITS = 19
-DEFAULT_FLOOR = FLOOR_BITS / 64.0  # 19/64 ≈ 0.297 → 30% UI
-# Same-batch peer floor. 20 medium copies of a talking-head already land ~28–31
-# vs each other; 24 keeps them spread without forcing strong.
-MIN_PEER_BITS = 24
+# The gate reads the WEAKEST position, so these are weakest-position numbers,
+# not means. 24 was a mean target and no copy in the shipped ten-pack reaches it
+# at its weakest instant; the same pack's weakest-position median is 21.
+# 18 is the pass line: it is TikFusion's own floor and still a real gap.
+TARGET_BITS = 18
+DEFAULT_TARGET = TARGET_BITS / 64.0  # 18/64 = 0.28125
+# Not a skip-escalate shortcut. Hunt 18 first (medium, then one strong).
+# Only *after* that hunt: 15 bits at one position still ships as below_target,
+# but only when the MEAN holds 19 (i.e. one soft instant, everything else 20+).
+# Below 15, or a healthy minimum over a weak mean, is below the floor.
+FLOOR_BITS = 15
+DEFAULT_FLOOR = FLOOR_BITS / 64.0  # 15/64 ≈ 0.234 → 23% UI
+# Mean required before a 15–17 minimum may ship: everything else must be healthy.
+MEAN_FLOOR_BITS = 19
+# Same-batch peer floor, also on the weakest position.
+MIN_PEER_BITS = 18
 DEFAULT_PEER = MIN_PEER_BITS  # alias
 MAX_PASSES = 3
-FRAME_FRACS = (0.15, 0.30, 0.50, 0.70, 0.85)
+# 25/50/75 are the points a platform is most likely to sample; 15/85 are the
+# measurable troughs on a retimed copy; 10/90 bracket the head and tail where a
+# crop runs out of room. The gate reads the weakest of these seven.
+FRAME_FRACS = (0.10, 0.15, 0.25, 0.50, 0.75, 0.85, 0.90)
 # Default SSIM canvas is portrait (9:16). Landscape / square sources use
 # ssim_canvas() so a 16:9 clip is not letterboxed into 9:16 (that inflated
 # uniqueness when Fast used to stretch landscape into 1080×1920).
@@ -96,6 +107,31 @@ def status_for_bits(bits: int | None, *, target: float | None) -> str:
     if int(bits) >= FLOOR_BITS:
         return "below_target"
     return "below_floor"
+
+
+def status_for_profile(bits: int | None, mean_bits: int | None, *, target: float | None) -> str:
+    """Gate on the weakest position; let a healthy mean carry one soft instant.
+
+    A platform samples every part of the clip, so the worst instant decides the
+    pass. But one soft instant should not bury a file whose average is healthy:
+    a single 15-bit position with everything else at 20+ still ships. ``bits``
+    under FLOOR_BITS is a hard miss, and so is a low minimum over a weak mean.
+    A missing mean (legacy record, injected score) falls back to the single value.
+    ``None`` for ``bits`` stays ``unknown``.
+    """
+    if bits is None:
+        return "unknown"
+    if target is None:
+        return "ok"
+    if max(0.0, min(1.0, float(bits) / 64.0)) >= float(target):
+        return "ok"
+    if int(bits) < FLOOR_BITS:
+        return "below_floor"
+    # An absent mean (legacy record, injected score) cannot show whether the
+    # rest of the clip is healthy, so fall back to the single value alone.
+    if mean_bits is not None and int(mean_bits) < MEAN_FLOOR_BITS:
+        return "below_floor"
+    return "below_target"
 
 
 def similarity_from_uniqueness(uniqueness: float) -> float:
@@ -200,11 +236,18 @@ def _source_time(frac: float, duration: float, video: dict | None) -> float:
     return min(duration - 0.02, max(start, start + min(kept, t * speed)))
 
 
-def mean_ssim(
+def ssim_profile(
     path_a: str, path_b: str,
     *, params_a: dict | None = None, params_b: dict | None = None,
-) -> float:
-    """Mean SSIM across the five sample points, content-aligned.
+) -> dict:
+    """Per-position SSIM across every sample point, content-aligned.
+
+    Returns ``{"scores": [...], "mean": float, "min": float}`` where ``min`` is
+    the weakest SSIM (the *most* similar pair of frames). The gate reads that:
+    a platform samples every part of the clip, so the weakest instant is the one
+    that counts. A mean hides a single soft position — on the shipped ten-pack,
+    14 of 45 peer pairs cleared 24 on the mean while dipping under 24 at one
+    position (worst 18).
 
     ``params_a`` / ``params_b`` are the caller's ``{"video": ...}`` draws. When
     absent (peer files from an older run) that side falls back to duration
@@ -228,15 +271,45 @@ def mean_ssim(
             _extract_frame(path_a, ta, fa, canvas=canvas)
             _extract_frame(path_b, tb, fb, canvas=canvas)
             scores.append(_ssim_pair(fa, fb))
-        return sum(scores) / len(scores)
+        return {
+            "scores": scores,
+            "mean": sum(scores) / len(scores),
+            "min": min(scores),
+        }
+
+
+def mean_ssim(
+    path_a: str, path_b: str,
+    *, params_a: dict | None = None, params_b: dict | None = None,
+) -> float:
+    """Mean SSIM across the sample points. Use ``profile_bits_vs`` for the gate."""
+    return ssim_profile(path_a, path_b, params_a=params_a, params_b=params_b)["mean"]
+
+
+def profile_bits_vs(
+    path_a: str, path_b: str,
+    *, params_a: dict | None = None, params_b: dict | None = None,
+) -> dict:
+    """Bits at the weakest position plus the mean, both from one extraction pass.
+
+    ``bits`` is ``min`` over the *per-position* bits: because bits rise as SSIM
+    falls, the weakest position is the lowest bits value, i.e. the highest SSIM.
+    """
+    prof = ssim_profile(path_a, path_b, params_a=params_a, params_b=params_b)
+    scores_bits = [bits_from_ssim(s) for s in prof["scores"]]
+    return {
+        "bits": min(scores_bits),
+        "mean_bits": bits_from_ssim(prof["mean"]),
+        "scores_bits": scores_bits,
+    }
 
 
 def bits_vs(
     path_a: str, path_b: str,
     *, params_a: dict | None = None, params_b: dict | None = None,
 ) -> int:
-    """SSIM bits between two videos (TikFusion-style). Raises on probe/ffmpeg failure."""
-    return bits_from_ssim(mean_ssim(path_a, path_b, params_a=params_a, params_b=params_b))
+    """Weakest-position SSIM bits between two videos. Raises on probe/ffmpeg failure."""
+    return profile_bits_vs(path_a, path_b, params_a=params_a, params_b=params_b)["bits"]
 
 
 def score_uniqueness(
@@ -268,11 +341,15 @@ def score_uniqueness(
         "uniqueness_metric": METRIC_VERSION,
         "uniqueness_target": target,
         "bits": None,
+        "mean_bits": None,
+        "bits_by_pos": None,
     }
     try:
-        bits = bits_vs(src_path, variant_path, params_b=variant_params)
+        prof = profile_bits_vs(src_path, variant_path, params_b=variant_params)
+        bits = prof["bits"]
+        mean_bits = prof["mean_bits"]
         score = max(0.0, min(1.0, bits / 64.0))
-        status = status_for_bits(bits, target=target)
+        status = status_for_profile(bits, mean_bits, target=target)
         result = {
             "uniqueness": score,
             "uniqueness_status": status,
@@ -280,6 +357,8 @@ def score_uniqueness(
             "uniqueness_target": target,
             "uniqueness_floor": DEFAULT_FLOOR,
             "bits": bits,
+            "mean_bits": mean_bits,
+            "bits_by_pos": prof["scores_bits"],
         }
     except (OSError, subprocess.CalledProcessError, ValueError, TypeError):
         return base

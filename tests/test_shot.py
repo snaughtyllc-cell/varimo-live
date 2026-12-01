@@ -35,9 +35,9 @@ def test_classify_missing_file_is_neutral():
     assert out["self_bits"] is None
 
 
-def test_gate_stays_twenty_four():
-    assert TARGET_BITS == 24
-    assert shot.TALKING_HEAD_SELF_BITS == 24
+def test_gate_is_eighteen_on_the_weakest_position():
+    assert TARGET_BITS == 18
+    assert shot.TALKING_HEAD_SELF_BITS == 18
 
 
 def test_talking_head_grain_band_is_heavier_than_preset():

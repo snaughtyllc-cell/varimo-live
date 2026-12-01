@@ -14,7 +14,10 @@ import tempfile
 from . import uniqueness
 from .presets import Range
 
-TALKING_HEAD_SELF_BITS = uniqueness.TARGET_BITS  # 24: source wouldn't pass vs itself
+# A still, close-framed source scores low against itself. 24 was the old mean
+# target; the weakest-position scale makes that a *motion* source, so the
+# talking-head split rides the pass line itself.
+TALKING_HEAD_SELF_BITS = uniqueness.TARGET_BITS
 SHOT_TALKING_HEAD = "talking_head"
 SHOT_MOTION = "motion"
 

@@ -57,9 +57,10 @@ GEO_EDGE_MARGIN = 0.024
 # Fast daily packs: one medium encode, then escalate. Five-step bisection on a
 # 720 talking-head that sits at 23 bits is how a Fast 20 hit executionTimeout.
 FAST_TUNE_MAX_ITERS = 1
-# Everyday tilt is sampled at 0.5–4%, top or bottom. A 19–23 source miss raises
-# that same side through these magnitudes and stops at the first that clears 24.
-# 6% is the cap. A miss restores the everyday tilt.
+# Everyday tilt is sampled at 0.5–4%, top or bottom. A 15–17 miss (under the
+# 18-bit weakest-position line, above the 15 hard floor) raises that same side
+# through these magnitudes and stops at the first that clears 18. 6% is the cap.
+# A miss restores the everyday tilt.
 KEYSTONE_RAISE = (0.04, 0.06)
 
 
@@ -491,7 +492,9 @@ def run(config: dict, *, on_event=None) -> Manifest:
             """
             nonlocal r, u, look_info, keystone_escalated
             bits = u.get("bits")
-            if r is None or bits is None or not (19 <= int(bits) <= 23):
+            if r is None or bits is None or not (
+                uniqueness.FLOOR_BITS <= int(bits) < uniqueness.TARGET_BITS
+            ):
                 return
             if look_info.get("look_status") == "fail":
                 return
@@ -870,7 +873,9 @@ def run(config: dict, *, on_event=None) -> Manifest:
             # Never label that ok; the farm/harvest counts ok as delivered.
             u["uniqueness_status"] = "peer_below_target"
             status = "peer_fail"
-        elif uniqueness.status_for_bits(u.get("bits"), target=uniqueness_target) == "below_floor":
+        elif uniqueness.status_for_profile(
+            u.get("bits"), u.get("mean_bits"), target=uniqueness_target,
+        ) == "below_floor":
             # Missed 24 after the hunt, and missed the 19-bit / 30% post-escalate
             # ship floor. Do not count this as a delivered ok file.
             u["uniqueness_status"] = "below_floor"
@@ -886,6 +891,8 @@ def run(config: dict, *, on_event=None) -> Manifest:
             "spatial_vmaf": spatial_vmaf, "spatial_ok": spatial_ok,
             "width": info.width, "height": info.height,
             "bits": u.get("bits"),
+            "mean_bits": u.get("mean_bits"),
+            "bits_by_pos": u.get("bits_by_pos"),
             "min_bits_vs_peers": u.get("min_bits_vs_peers"),
             "look_status": look_info.get("look_status"),
             "look_mae": look_info.get("look_mae"),

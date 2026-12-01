@@ -143,3 +143,13 @@ The gate now reads the weakest position with re-based thresholds:
 Result on the pack with the new gate: **10/10 ship, worst copy min 18 / mean 22, median min 21.** The 9% motion copy scores min 26; an unprocessed copy correctly fails at min 12.
 
 Regression caught while building it: `min` of the SSIMs was converted once, which reported the *most different* frame as the weakest. Fixed and covered by a test.
+
+## Motion scrub: 9% clean, 12% had a black border
+Both reviewers are now run on 12 frames per rung, original beside copy, across the whole kept span.
+
+- **9%**: Gemini called 12/12 clean and passed it; Opus passed it, noting only slightly smoother and warmer skin and some hair softening, worst at 12. Both say it reads as a normal front-camera clip.
+- **12%, first pass**: both *failed* it. A thin black line ran along the left, top and right edges of every frame. Measured: the top edge sat at **luma 1** against 200+ immediately inside it.
+
+**Cause.** `geo_overscan` was drawn only inside `_try_peer_strong`. A copy that passed the peer gate on its first attempt carried none, so its crop ran off the picture and the encode left a 1px black line. Nine percent happened to survive because its crop pulls in far enough; 12% did not.
+
+**Fix** (`e30`-era commit): every copy now gets `GEO_EDGE_MARGIN` (0.024) when the geometry separator is active; the retry still overrides it with its own fitted value. Re-measured after: edge luma tracks its interior to within 1–3 on every frame, 9% and 12% alike, and SSIM distinctness is unchanged (0.396 vs 0.398 — the overscan is a resample, not a blur). Re-scrubbed 12% both reviewers pass it.

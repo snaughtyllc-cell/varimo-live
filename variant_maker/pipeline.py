@@ -104,6 +104,23 @@ def _apply_variant_policy(
         params["video"]["us_metadata_seed"] = int(vseed)
 
 
+def _geo_overscan_base(params: dict, vseed: int, geo_on: bool) -> None:
+    """Give every copy an overscan when the geometry separator can fire.
+
+    The overscan used to be drawn only inside the peer-fail retry, so a copy that
+    passed the peer gate first time carried none: its crop ran off the picture
+    and the encoders left a 1px black line on the left, top and right edges
+    (measured luma 0-1 against ~150 interior on a 12% rung). The retry redraws
+    both the warp and the overscan from its own seed; this is the floor.
+    """
+    if not geo_on:
+        return
+    video = params["video"]
+    if float(video.get("geo_overscan") or 0.0) > 0.0:
+        return
+    video["geo_overscan"] = GEO_EDGE_MARGIN
+
+
 def _ffmpeg_version() -> str:
     out = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, check=False)
     line = out.stdout.splitlines()[0] if out.stdout else ""
@@ -309,6 +326,7 @@ def run(config: dict, *, on_event=None) -> Manifest:
             )
             if use_face_protect(config.get("quality_mode")):
                 params = protect.apply_to_params(params)
+            _geo_overscan_base(params, vseed, geo_on)
             _apply_variant_policy(params, vseed, preset, shot_kind, rotate_off, config)
             vplatform = _canvas_for_seed(vseed) if (jitter_on and not hq) else platform
             if hq:
@@ -364,6 +382,7 @@ def run(config: dict, *, on_event=None) -> Manifest:
             if protect_frame is not None:
                 from .neural import protect
                 params = protect.apply_to_params(params, frame_path=protect_frame)
+            _geo_overscan_base(params, vseed, geo_on)
             _apply_variant_policy(params, vseed, use_preset, shot_kind, rotate_off, config)
             vplatform = _canvas_for_seed(vseed) if (jitter_on and not hq) else platform
             if hq:

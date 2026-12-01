@@ -1168,6 +1168,26 @@ def test_geo_overscan_always_covers_the_anchor(monkeypatch):
         random.setstate(start)
 
 
+def test_every_copy_gets_overscan_not_just_the_peer_retry():
+    """A copy that passes the peer gate first time still needs an overscan.
+
+    It used to be drawn only inside ``_try_peer_strong``, so a clean 12% pack
+    shipped none: the crop ran off the picture and the encode left a 1px black
+    line on the left, top and right (luma 0-1 against ~150 interior).
+    """
+    params = {"video": {"rotate_deg": 0.0}}
+    pipeline._geo_overscan_base(params, 1, True)
+    assert params["video"]["geo_overscan"] == pipeline.GEO_EDGE_MARGIN
+    # An explicit draw (the retry's fitted value) is not overwritten.
+    drawn = {"video": {"geo_overscan": 0.0612}}
+    pipeline._geo_overscan_base(drawn, 1, True)
+    assert drawn["video"]["geo_overscan"] == 0.0612
+    # Geometry off means no extra resample.
+    off = {"video": {"rotate_deg": 0.0}}
+    pipeline._geo_overscan_base(off, 1, False)
+    assert "geo_overscan" not in off["video"]
+
+
 def test_peer_enforce_legacy_pushes_crop_when_pixel_mix_off(monkeypatch, tmp_path):
     """With pixel mix disabled the pinned attempt keeps the old 0.78 push-in."""
     _stub_common(monkeypatch)

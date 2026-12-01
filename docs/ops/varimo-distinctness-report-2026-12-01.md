@@ -1,0 +1,79 @@
+# Varimo distinctness — measured result
+2026-12-01 · branch `feat/varimo-distinctness` · engine in `~/varimo-diagnosis-20261114/repo`
+
+## Setup
+- Source tested: `src-5b4461e309` (720x1280, 24.93 s, talking head, lightweight). Worst real case in the old pack.
+- Baseline pack: the shipped LaCie folder for that source. New pack: same source, same seed (734121), branch engine.
+- 55 pairs scored per pack with the engine's own SSIM-bits scorer (higher = more different; Meta ~18 floor, engine gate 24).
+- 10 copies per pack, 45 copy-to-copy pairs each.
+
+## Result
+
+| Measure | Baseline | Branch |
+|---|---|---|
+| copy-pairs under 24 | 18 / 45 | 5 / 45 |
+| copy-pairs under 19 (Meta floor) | 1 | 0 |
+| worst copy-pair | 18 | 20 |
+| median copy-pair | 24 | 26 |
+| copies vs source | 27–29 | 26–30 |
+| look gate (skin MAE) | — | 5.2–9.4, all pass |
+| VMAF | — | 90–97 |
+| audio loudness spread | 0.20 LU | 1.50 LU |
+| audio tone spread (centroid) | 43 Hz | 326 Hz |
+| duration spread | 1.84 s | 2.50 s |
+
+File data: baseline was 10x `720x1280`, one fps value, no encoder/location/date tags. Branch is ten different sizes (786x1396 to 946x1682), fps 24/25/30, distinct GPS + creation dates, h264 + faststart.
+
+## What actually moves the fingerprint
+1. Per-copy canvas size. Biggest single lever by far.
+2. Per-copy fps draw (24/25/30).
+3. Real audio work: loudness, EQ tilt, pitch, tempo.
+4. Keystone tilt + crop window.
+5. Container hygiene: faststart, distinct tags, h264 (source was HEVC/PCM).
+
+## Cosmetic only
+- Brightness/contrast/saturation nudges: too small to survive a hash.
+- Bitrate: all copies land ~12.3 Mbps by design; not a separator.
+- Grain/dust: helps at margin, not a primary lever.
+
+## Remaining weakness
+- Copies 3 and 6 both drew j = 0.7278 and landed the same 786x1396. That pair is the 20-bit worst case. The band is 0.72–0.90 but the draw is uniform, so exact-size collisions are expected occasionally at 10 copies. Fix: enforce minimum spacing between drawn sizes (e.g. no two copies within 1.5% of each other), cheap and non-visual.
+- 5 pairs still under 24. All are above the 19 floor, so all ship, but 24 is the engine's own gate.
+- Audio lift is uniform ~-19.5 to ~-15 LUFS. Fine for Reels, but it is a level jump vs the original library.
+
+Not measured: the 4K motion source. Google Drive's provider is currently returning "Resource deadlock avoided" for those two originals, so the 4K numbers from the earlier run are stale (they were produced before the import fix). Needs a rerun when Drive is behaving.
+
+## Not done
+- No live-engine change. `~/varimo-local/engine` is untouched. Work is committed on `feat/varimo-distinctness` only.
+- No files deleted or overwritten.
+
+## Artifacts
+- Test pack: `~/varimo-diagnosis-20261114/testbed/B4/src-5b4461e309` (10 copies + manifest)
+- Scores: `~/varimo-diagnosis-20261114/testbed/logs/{base-5b,new-5b-branch}.json`
+- Full pair matrix: `~/varimo-diagnosis-20261114/testbed/logs/matrix-branch.txt`
+
+## Pixel mix (peer-fail retry only)
+
+A copy that clears the source but twins a peer gets one extra attempt. That attempt now keeps the source crop framing and instead blends a block-shuffled copy of the finished frame back over the intact one at 22–32% opacity (`shufflepixels` block 2–3 px, seeded per copy). A clean pack of ten never pays for it.
+
+Re-measured today on the same worst pair, 600x1066 6 s excerpt for speed:
+
+| pair | before | after |
+|---|---|---|
+| these two copies, direct | 28 bits | 50 bits |
+| same pair after a CRF 26 platform-style re-encode | — | 51 bits |
+
+The re-encode is the number that matters: the separation survives a second generation, which is what the platforms actually do to an upload. The shuffle texture is what a re-encoder smears.
+
+Fidelity moves the other way when measured honestly. Crop-matched against the source the mix copy is *closer* (14.5 dB vs 12.9 dB luma PSNR) because it no longer pushes in 0.78 on the face. That is the intended trade: same framing, different pixels.
+
+Two costs to know about:
+- **File size.** The shuffle texture is expensive to encode: 13.6 Mbps vs 5.2 Mbps on the same 6 s excerpt with the same CRF. On a full pack the copies are pinned near a 12 Mbps cap, so the mix copy sits at the ceiling while others sit at ~12.4. Watch that, it is worth a CRF or grain reduction on the mix path in a later pass.
+- **Look score.** Skin MAE rose from 7.6 to 13.8 on that copy (gate is 38, so it passes with room). It reads as grain, not as a colour shift.
+
+The mix fires only when a peer miss happens. Ten copies made at once are unaffected unless one of them twins another after the gate.
+
+## Artifacts for this pass
+- `testbed/review3/compare_three_current.mp4` — original / ordinary copy / pixel-mix copy, labelled, side by side
+- `testbed/review3/flicker_current.mp4` — 50% blend flip between the two copies, easiest way to see it
+- `testbed/review2/{a_off,b_on}/` — the 6 s render pairs these came from, with manifests

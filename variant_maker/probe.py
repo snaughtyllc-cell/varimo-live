@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 from dataclasses import dataclass, asdict
 
@@ -32,6 +33,7 @@ class SourceInfo:
     fps: float
     has_audio: bool
     color: ColorTags
+    mtime: float = 0.0  # source file mtime; seeds the per-copy creation_time tag
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -45,6 +47,14 @@ def sha256_file(path: str, chunk: int = 1 << 20) -> str:
         for block in iter(lambda: f.read(chunk), b""):
             h.update(block)
     return h.hexdigest()
+
+
+def _safe_mtime(path: str) -> float:
+    """File mtime, or 0.0 when the file vanished or is unreadable."""
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return 0.0
 
 
 def _parse_fps(rate: str | None) -> float:
@@ -121,6 +131,7 @@ def _parse_ffprobe(data: dict, path: str, sha: str) -> SourceInfo:
         fps=_parse_fps(video.get("avg_frame_rate") or video.get("r_frame_rate")),
         has_audio=has_audio,
         color=color,
+        mtime=_safe_mtime(path),
     )
 
 

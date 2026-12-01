@@ -97,11 +97,44 @@ def _even_dim(n: int) -> int:
     return max(2, n - (n % 2))
 
 
-def fit_platform_to_source(platform: Platform, width: int, height: int) -> Platform:
-    """Fast: never naive-upscale. Keep source size when it already fits the canvas.
+CANVAS_FLOOR = 760  # short edge; 576×1024 was the old SSIM frame, not a delivery size
 
+
+def _jittered_size(platform: Platform, jitter: float) -> tuple[int, int]:
+    """Scale the social canvas toward the delivery band (0.72–0.90).
+
+    Short edge never drops below 720 and the long edge never exceeds the canvas.
+    Both axes are floored to even for libx264.
+    """
+    tw, th = int(platform.width), int(platform.height)
+    j = min(1.0, max(0.5, float(jitter)))
+    if abs(j - 1.0) < 1e-6:
+        return tw, th
+    w = _even_dim(round(tw * j))
+    h = _even_dim(round(w * th / tw))
+    short = min(w, h)
+    if short < CANVAS_FLOOR:
+        grow = CANVAS_FLOOR / short
+        w = _even_dim(round(w * grow))
+        h = _even_dim(round(h * grow))
+    if w > tw or h > th:
+        shrink = min(tw / w, th / h)
+        w = _even_dim(round(w * shrink))
+        h = _even_dim(round(h * shrink))
+    return w, h
+
+
+def fit_platform_to_source(
+    platform: Platform, width: int, height: int, *, jitter: float = 1.0,
+) -> Platform:
+    """Fast: keep source size when it fits, with optional per-copy canvas jitter.
+
+    Without jitter this is the old no-upscale fit (720p IG stays 720p). With
+    jitter, the destination is the social canvas scaled into the 0.56–0.75 band
+    and floored at a 720 short edge — a 720 source may then grow at most ~12 %
+    (lanczos), which is cheap and gives copies distinct resolution metadata.
     HQ Real-ESRGAN still targets the full platform size. ``none`` is unchanged.
-    libx264 needs even dims, so odd sources are floored to even before the fit.
+    libx264 needs even dims, so odd sources are floored to even.
     """
     if platform.width is None or platform.height is None:
         return platform
@@ -109,6 +142,9 @@ def fit_platform_to_source(platform: Platform, width: int, height: int) -> Platf
         sw, sh = _even_dim(width), _even_dim(height)
     except (TypeError, ValueError):
         return platform
+    if abs(float(jitter) - 1.0) >= 1e-6:
+        jw, jh = _jittered_size(platform, float(jitter))
+        return replace(platform, width=jw, height=jh)
     tw, th = int(platform.width), int(platform.height)
     if sw <= tw and sh <= th:
         return replace(platform, width=sw, height=sh)

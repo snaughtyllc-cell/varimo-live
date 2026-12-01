@@ -1,5 +1,6 @@
 """Social platforms cap Fast/HQ delivery bitrate; `none` stays uncapped for VMAF."""
 from variant_maker.platforms import (
+    CANVAS_FLOOR,
     SOCIAL_BUFSIZE,
     SOCIAL_MAXRATE,
     Platform,
@@ -93,3 +94,24 @@ def test_fit_keeps_720p_landscape_inside_16x9_canvas():
     fitted = fit_platform_to_source(canvas, 1280, 720)
     assert canvas.width == 1920 and canvas.height == 1080
     assert fitted.width == 1280 and fitted.height == 720
+
+
+
+def test_jittered_canvas_keeps_9_16_and_stays_in_band():
+    for j in (0.72, 0.78, 0.84, 0.90):
+        fitted = fit_platform_to_source(get_platform("reels"), 720, 1280, jitter=j)
+        assert fitted.width % 2 == 0 and fitted.height % 2 == 0
+        assert fitted.width <= 1080 and fitted.height <= 1920
+        assert abs(fitted.width / fitted.height - 1080 / 1920) < 0.01
+        assert min(fitted.width, fitted.height) >= CANVAS_FLOOR
+
+
+def test_jitter_grows_720_source_only_to_the_floor():
+    fitted = fit_platform_to_source(get_platform("tiktok"), 720, 1280, jitter=0.72)
+    assert min(fitted.width, fitted.height) >= CANVAS_FLOOR
+    assert fitted.width <= 810
+
+
+def test_jitter_never_exceeds_the_social_canvas():
+    fitted = fit_platform_to_source(get_platform("tiktok"), 2160, 3840, jitter=0.75)
+    assert (fitted.width, fitted.height) == (810, 1440)

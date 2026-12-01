@@ -129,3 +129,17 @@ Both reviewers put the 9% rung first or second and called the off-centre anchor 
 - Sparse geometry in retry packs. A ten-copy run fired geometry on 0 copies because the keystone ladder resolved every miss and copies sat ~27 bits apart. The ladder above is driven by fixed params through the same renderer, not by a pack run.
 - Motion unproven. Every judgement is from stills; 12% roughly doubles warp shimmer.
 - Anchors alone only clear the gate on one source. The second source landed 19-20.
+
+## The gate read the mean, not the weakest instant
+Fixed on the branch (`0c6cf24`). A platform samples several points in a clip; the scorer sampled five but averaged them, so a copy could pass on a friendly mean while one instant sat far lower.
+
+Measured on the shipped ten-pack, seven positions (10/15/25/50/75/85/90%), all 45 peer pairs: **every one of the 90 pair-positions is ≥ 18**, but the average is 28. Under the old mean gate 44/45 pairs passed; under a weakest-position gate at the old 24 target **0/10 copies would pass**, because 24 was always a mean number.
+
+The gate now reads the weakest position with re-based thresholds:
+- pass **18**, hard floor **15**, but a 15–17 minimum only ships while the mean holds **19** — one soft instant, everything else 20+.
+- the same numbers apply to the same-batch peer gate.
+- sample set is seven positions; 15 and 85 are the real troughs on a retimed copy and are included, not stepped over. An earlier five-point set (10/25/50/75/90) read 31 median and was flattering.
+
+Result on the pack with the new gate: **10/10 ship, worst copy min 18 / mean 22, median min 21.** The 9% motion copy scores min 26; an unprocessed copy correctly fails at min 12.
+
+Regression caught while building it: `min` of the SSIMs was converted once, which reported the *most different* frame as the weakest. Fixed and covered by a test.

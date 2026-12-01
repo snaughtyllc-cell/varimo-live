@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0d">
+<title>Varimo review</title>
+<style>
+  :root{--bg:#0b0b0d;--card:#17171b;--line:#2a2a31;--txt:#f2f2f4;--dim:#9a9aa4;--ok:#39d98a;--warn:#ffb020;--bad:#ff5d5d}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;padding:0 14px 24px}
+  h1{font-size:21px;line-height:1.25;margin:20px 0 6px;letter-spacing:-.02em}
+  .sub{color:var(--dim);font-size:14px;margin:0 0 18px}
+  h2{font-size:13px;text-transform:uppercase;letter-spacing:.09em;color:var(--dim);margin:26px 0 10px;font-weight:600}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+  video{display:block;width:100%;height:auto;background:#000}
+  .cap{font-size:13px;color:var(--dim);padding:10px 13px;margin:0;border-top:1px solid var(--line)}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line)}
+  th{color:var(--dim);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+  td.n{font-variant-numeric:tabular-nums}
+  .up{color:var(--ok)} .caution{color:var(--warn)} .bad{color:var(--bad)}
+  ul{padding-left:18px;margin:8px 0} li{margin:6px 0;font-size:14px;color:#d8d8de}
+  .note{background:#1d1a12;border:1px solid #40351c;border-radius:12px;padding:11px 13px;font-size:13.5px;color:#ecd9b0}
+  .pane{position:relative;aspect-ratio:540/960;background:#000}
+  .pane video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none}
+  .pane video.on{display:block}
+  .seg{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;padding:10px}
+  .seg button{appearance:none;border:1px solid var(--line);background:#22222a;color:var(--txt);font:600 13px/1 -apple-system,system-ui,sans-serif;padding:12px 4px;border-radius:10px}
+  .seg button.on{background:var(--ok);border-color:var(--ok);color:#04170d}
+  .seg button.leak{box-shadow:inset 0 0 0 1px var(--bad)}
+  .switch{appearance:none;border:1px solid var(--line);background:#2f2f3a;color:var(--txt);font:700 16px/1 -apple-system,system-ui,sans-serif;padding:16px;border-radius:12px;width:100%;margin:10px 0 0}
+  .switch.on{background:#fff;color:#111}
+  .meta{font-size:12px;color:var(--dim);text-align:center;padding:8px 10px 12px;min-height:16px}
+  .foot{position:fixed;left:0;right:0;bottom:0;background:rgba(11,11,13,.94);backdrop-filter:blur(12px);border-top:1px solid var(--line);padding:10px 14px calc(10px + env(safe-area-inset-bottom))}
+  .row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+  .btn{appearance:none;border:1px solid var(--line);background:#22222a;color:var(--txt);font:600 15px/1 -apple-system,system-ui,sans-serif;padding:15px 10px;border-radius:11px;width:100%}
+  .btn.on{background:var(--ok);border-color:var(--ok);color:#04170d}
+  .say{color:var(--dim);font-size:12px;text-align:center;margin:8px 0 0;min-height:15px}
+  body{padding-bottom:130px}
+</style>
+</head>
+<body>
+
+<h1>Geometry: where it stops</h1>
+<p class="sub">Same clip, same frame, only the geometry changes. Tap a rung, then hold the switch to flip between it and the plain copy.</p>
+
+<h2>1 · The ladder</h2>
+<div class="card">
+  <div class="pane" id="pane">
+    <video id="v-plain" class="on" src="pv_plain.mp4" muted playsinline loop preload="auto"></video>
+    <video id="v-p6" src="pv_p6.mp4" muted playsinline loop preload="auto"></video>
+    <video id="v-anch" src="pv_anch.mp4" muted playsinline loop preload="auto"></video>
+    <video id="v-n9c" src="pv_n9c.mp4" muted playsinline loop preload="auto"></video>
+    <video id="v-n9" src="pv_n9.mp4" muted playsinline loop preload="auto"></video>
+    <video id="v-n12" src="pv_n12.mp4" muted playsinline loop preload="auto"></video>
+  </div>
+  <div class="seg" id="seg">
+    <button data-k="plain" class="on">Plain</button>
+    <button data-k="p6" class="leak">2%</button>
+    <button data-k="anch">Anchor</button>
+    <button data-k="n9c">9% ctr</button>
+    <button data-k="n9">9% edge</button>
+    <button data-k="n12">12%</button>
+  </div>
+  <p class="meta" id="meta"></p>
+  <button class="switch" id="switch">Plain copy</button>
+  <p class="cap" id="cap"></p>
+</div>
+
+<h2>2 · What it buys</h2>
+<table>
+  <tr><th>Version</th><th>vs plain</th><th>Peers</th><th>Corner</th><th>Look</th></tr>
+  <tr><td>old shipped 2%</td><td class="n">22</td><td class="n">—</td><td class="n bad">91x60 black</td><td>passed</td></tr>
+  <tr><td>2% rebuilt</td><td class="n">26</td><td class="n">20-25</td><td class="n up">clean</td><td>passed</td></tr>
+  <tr><td>anchor only</td><td class="n">26</td><td class="n">20-23</td><td class="n up">clean</td><td>passed</td></tr>
+  <tr><td class="up">9%, centred</td><td class="n">25</td><td class="n">21-23</td><td class="n up">clean</td><td class="up">passed</td></tr>
+  <tr><td class="up">9%, edge anchor</td><td class="n">24</td><td class="n">22-25</td><td class="n up">clean</td><td class="up">passed, both models</td></tr>
+  <tr><td>12% + anchor</td><td class="n">25</td><td class="n">17-22</td><td class="n up">clean</td><td class="caution">edge of safe</td></tr>
+</table>
+<div class="note">
+  Both reviewers ranked the 9% rung first or second and said the off-centre anchor reads like normal handheld framing. 12% passed this frame but has least room if she lifts her head. The old 2% caught a black wedge in the bottom-right that the new overscan rule removes.
+</div>
+
+<h2>3 · Baseline vs now</h2>
+<table>
+  <tr><th>Measure</th><th>Shipped baseline</th><th>Now</th></tr>
+  <tr><td>copy-pairs under 24</td><td class="n bad">18 of 45</td><td class="n up">all rungs clear 24</td></tr>
+  <tr><td>copy-pairs under 19</td><td class="n bad">1</td><td class="n up">0</td></tr>
+  <tr><td>worst copy-pair</td><td class="n bad">18</td><td class="n up">17-25</td></tr>
+  <tr><td>canvas sizes</td><td class="n bad">all 720x1280</td><td class="n up">786-968 wide</td></tr>
+  <tr><td>fps spread</td><td class="n">30/48/60</td><td class="n up">24/25/30</td></tr>
+  <tr><td>encoder / GPS tags</td><td class="n bad">none</td><td class="n up">distinct bytes</td></tr>
+  <tr><td>audio</td><td class="n bad">5 of 10 bit-identical</td><td class="n up">-5.6 LU, -230 Hz</td></tr>
+</table>
+
+<h2>4 · Held against it</h2>
+<ul>
+  <li>Bigger rungs upscale more, so they are a touch softer. Nothing adds detail.</li>
+  <li>9% is the practical ceiling. 12% is only safe with a spot-check on frames where she leans up.</li>
+  <li>Anchors alone only reach the gate on one source so far. That is why 9% sits under them.</li>
+  <li>Motion is still unproven. Every review so far used stills.</li>
+</ul>
+
+<div class="foot">
+  <div class="row">
+    <button class="btn" data-say="9% is right">9% is right</button>
+    <button class="btn" data-say="2% is right">2% is right</button>
+    <button class="btn" data-say="Still not right">Still not right</button>
+  </div>
+  <p class="say" id="sayline">Tap a verdict, then text me</p>
+</div>
+
+<script>
+var KEYS = {
+  plain:{name:"Plain copy", bits:"—", peer:"—", corner:"—"},
+  p6:{name:"2% rebuilt, fixed corners", bits:"26", peer:"20–25", corner:"clean"},
+  anch:{name:"Anchor only, same mild strength", bits:"26", peer:"20–23", corner:"clean"},
+  n9c:{name:"9%, centred anchor", bits:"25", peer:"21–23", corner:"clean"},
+  n9:{name:"9%, low-left anchor", bits:"24", peer:"22–25", corner:"clean"},
+  n12:{name:"12%, low-left anchor", bits:"25", peer:"17–22", corner:"clean, thin margin"}
+};
+var seg = document.getElementById('seg');
+var pane = document.getElementById('pane');
+var meta = document.getElementById('meta');
+var cap = document.getElementById('cap');
+var sw = document.getElementById('switch');
+var current = 'plain';
+var flipped = false;
+
+function show(key){
+  current = key;
+  seg.querySelectorAll('button').forEach(function(b){ b.classList.toggle('on', b.dataset.k === key); });
+  pane.querySelectorAll('video').forEach(function(v){ v.classList.remove('on'); });
+  document.getElementById('v-' + key).classList.add('on');
+  var d = KEYS[key];
+  meta.textContent = 'vs plain ' + d.bits + ' bits · peers ' + d.peer + ' · corner ' + d.corner;
+  cap.textContent = d.name;
+  flipped = false;
+  held = false;
+  sw.classList.remove('on');
+  sw.textContent = key === 'plain' ? 'Plain copy' : 'Hold to compare with plain';
+  document.getElementById('v-' + key).play().catch(function(){});
+}
+function preview(){
+  if(current === 'plain') return;
+  pane.querySelectorAll('video').forEach(function(v){ v.classList.remove('on'); });
+  document.getElementById('v-plain').classList.add('on');
+  flipped = true; sw.classList.add('on');
+  sw.textContent = 'Plain copy, release for the variant';
+}
+function unpin(){
+  if(current === 'plain' || !flipped) return;
+  pane.querySelectorAll('video').forEach(function(v){ v.classList.remove('on'); });
+  document.getElementById('v-' + current).classList.add('on');
+  flipped = false; sw.classList.remove('on');
+  sw.textContent = 'Hold to compare with plain';
+}
+seg.querySelectorAll('button').forEach(function(b){
+  b.addEventListener('click', function(){ show(b.dataset.k); });
+});
+var held = false;
+sw.addEventListener('pointerdown', function(e){ held = true; preview(); });
+sw.addEventListener('pointerup', function(){ held = false; unpin(); });
+sw.addEventListener('pointerleave', function(){ if(held) return; unpin(); });
+sw.addEventListener('click', function(){ if(flipped) unpin(); else preview(); });
+document.querySelectorAll('button[data-say]').forEach(function(b){
+  b.addEventListener('click', function(){
+    document.querySelectorAll('button[data-say]').forEach(function(x){ x.classList.remove('on'); });
+    b.classList.add('on');
+    document.getElementById('sayline').textContent = b.dataset.say;
+  });
+});
+show('plain');
+</script>
+</body>
+</html>

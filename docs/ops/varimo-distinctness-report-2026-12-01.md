@@ -106,3 +106,26 @@ Seen by eye: the 2% version passes as an ordinary front-camera clip with no halo
 ## Still unverified
 - Motion. Every review used stills. Sharpening and warp can shimmer frame to frame, so play a full clip before trusting this.
 - The 4K source. The run aborted mid-batch; the LaCie has real 4K HEVC 60p if it needs redoing.
+
+## Baseline, measured not remembered
+Re-scored the untouched shipped pack (`/Volumes/LaCie/varimo-local/destiny/src-5b4461e309`) on 2026-12-01: 45 copy-pairs, **median 24, worst 18, 18 pairs under 24, 1 under the 19 floor**. File data: all ten `720x1280`, fps 30/48/60, no encoder or GPS tags, ~11.5-12.4 Mbps.
+
+## Corner leak and the overscan rule
+The shipped 2% review file had a solid black wedge, 91x60 px, bottom-right, at every timestamp. Cause: overscan (5.5-6.5%) was drawn independently of the crop anchor, so an off-centre draw spent overscan on one side and the crop ran off the picture into lenscorrection fill. `fix 9d91214` draws the anchor first and derives overscan from it, `0.024 + k1 * (0.67 + 1.5 * reach)`. Every corner of the band cleared a rendered sweep. In a ten-copy pack all ten files were corner-clean.
+
+## Rungs, locked frame, realistic copies
+Only geometry varies; trim, fps, grain and vignette held. Worst peer pair per rung in brackets.
+
+| rung | vs plain | peers | corner | look |
+|---|---|---|---|---|
+| 2% rebuilt | 26 | 20-25 | clean | passed |
+| anchor only | 26 | 20-23 | clean | passed |
+| 9% + anchor | 24 | 22-25 | clean | passed, both models |
+| 12% + anchor | 25 | 17-22 | clean | edge of safe |
+
+Both reviewers put the 9% rung first or second and called the off-centre anchor normal handheld framing. The 12% rung passed this frame but holds the least headroom.
+
+## Caveats
+- Sparse geometry in retry packs. A ten-copy run fired geometry on 0 copies because the keystone ladder resolved every miss and copies sat ~27 bits apart. The ladder above is driven by fixed params through the same renderer, not by a pack run.
+- Motion unproven. Every judgement is from stills; 12% roughly doubles warp shimmer.
+- Anchors alone only clear the gate on one source. The second source landed 19-20.

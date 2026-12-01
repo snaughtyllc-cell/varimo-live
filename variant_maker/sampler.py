@@ -106,7 +106,8 @@ _CROP_DRIFT_RNG_XOR = 0xC0DE5
 RESAMPLE_PX_CHOICES = tuple(x for x in range(-32, 33, 2) if abs(x) >= 8)
 RESAMPLE_FLAGS = ("lanczos", "spline", "bicubic")
 # Per-copy output cadence. Instagram takes these. Not a second speed factor.
-FPS_CHOICES = (30, 48, 60)
+FPS_CHOICES = (24, 25, 30, 48, 50, 60)
+FPS_CHOICES_HI = FPS_CHOICES  # every rate is a real delivery rate
 _EXTRA_AXES_XOR = 0xF95
 # Everyday vertical tilt. Positive magnifies the top; negative magnifies the
 # bottom. Separate RNG so crop and resample draws stay put.
@@ -305,6 +306,20 @@ def disable_fast_pixel_ops(params: dict) -> dict:
     return {**params, "video": video}
 
 
+def _audio_size(preset: Preset, audio_motion: int | None) -> tuple[float, float, float, float]:
+    """Widen the audio ranges with the estimated source signature.
+
+    Returns ``(eq_sym_db, eq_lift_db, loudnorm_lift_db, pitch_lift_pct)``. Signature 0 is
+    plain speech: the preset's own conservative band, unchanged. Each step adds reach on
+    the bright/louder side (EQ lift, louder loudnorm target, pitch up) so a music-heavy
+    source gets audible movement while a talking head stays natural. Ceilings are 1.5 dB,
+    1.0 dB and 1.0 % so even the top step is not a radio treatment.
+    """
+    m = min(3, max(0, int(audio_motion or 0)))
+    eq_d = min(0.0 - preset.eq_gain_db.lo, preset.eq_gain_db.hi - 0.0)
+    return (eq_d, 0.5 * m, min(1.0, m), min(1.0, 0.5 * m))
+
+
 def sample(
     preset: Preset,
     seed: int,
@@ -317,6 +332,8 @@ def sample(
     height: int | None = None,
     audio_uniqueness: bool = False,
     motion_off: bool = False,
+    audio_motion: int | None = None,
+    fps: float | None = None,
 ) -> dict:
     """Draw budgeted, zero-mean params for one variant.
 
@@ -331,6 +348,9 @@ def sample(
     Omitted size keeps the 1080 caption-safe center band so seeds match.
     ``motion_off`` pins the crop window (end == start) and zeroes handheld wander
     AFTER every draw, so RNG streams and all other axes match the default sample.
+    audio_motion (0..3) is an estimated source audio signature: scene-change cuts,
+    voice-band flux, level swing. Music reacts to pitch/EQ, speech does not.
+    ``fps`` caps the drawn output rate to the source rate (+15 %).
     """
     strength = clamp_strength(strength)
     budget = preset.budget * strength
@@ -476,6 +496,17 @@ def sample(
     extra = random.Random(int(seed) ^ _EXTRA_AXES_XOR)
     video["vignette"] = extra.uniform(preset.vignette.lo, preset.vignette.hi)
     video["out_fps"] = extra.choice(FPS_CHOICES)
+    # A copy must not invent frames its source never had. Cap to the source rate
+    # (+15 % rounds 24/25/30 onto themselves) while keeping the low choices so a
+    # 60 fps source still gets copies at 24 and 30.
+    try:
+        src_fps = float(fps or 0.0)
+    except (TypeError, ValueError):
+        src_fps = 0.0
+    if src_fps > 0:
+        allowed = tuple(f for f in FPS_CHOICES if f <= src_fps + 0.01)
+        if allowed and video["out_fps"] not in allowed:
+            video["out_fps"] = extra.choice(allowed)
     ks_rng = random.Random(int(seed) ^ _KEYSTONE_RNG_XOR)
     mag = ks_rng.uniform(KEYSTONE_LO, KEYSTONE_HI)
     video["keystone_a"] = (-mag if ks_rng.random() < 0.5 else mag)
@@ -484,13 +515,14 @@ def sample(
     # loudnorm (those make talking sound robotic). audio_uniqueness is the later
     # "audio trends" switch.
     if audio_uniqueness:
-        eq_d = min(0.0 - preset.eq_gain_db.lo, preset.eq_gain_db.hi - 0.0)
-        eq_gains = [rng.uniform(-eq_d, eq_d) for _ in range(preset.eq_bands)]
-        loudnorm_i = rng.uniform(preset.loudnorm_i.lo, preset.loudnorm_i.hi)
+        eq_d, eq_lift, ln_lift, p_lift = _audio_size(preset, audio_motion)
+        eq_gains = [rng.uniform(-eq_d, eq_d + eq_lift) for _ in range(preset.eq_bands)]
+        # loudnorm targets are negative dB; a lift extends the louder (hi) end.
+        loudnorm_i = rng.uniform(preset.loudnorm_i.lo, preset.loudnorm_i.hi + ln_lift)
         aac_kbps = int(round(rng.uniform(preset.aac_kbps.lo, preset.aac_kbps.hi)))
         if rubberband:
             p_d = min(0.0 - preset.pitch_pct.lo, preset.pitch_pct.hi - 0.0)
-            pitch_pct = rng.uniform(-p_d, p_d)
+            pitch_pct = rng.uniform(-p_d, p_d + p_lift)
         else:
             pitch_pct = 0.0
         audio = {
@@ -511,4 +543,4 @@ def sample(
             "aac_kbps": int(preset.aac_kbps.hi),
         }
 
-    return {"video": video, "audio": audio}
+    return {"video": video, "audio": audio, "seed": int(seed)}

@@ -227,3 +227,32 @@ def test_render_real_variant_plays_with_audio_in_sync(real_clip, tmp_path):
     # video and audio trimmed/tempo'd identically -> durations track (gross-desync guard)
     assert abs(float(vid["duration"]) - float(aud["duration"])) < 0.3
     assert "libx264" in cmd_str
+
+
+
+def test_us_metadata_writes_distinct_tags_and_keeps_encoder():
+    params = make_params()
+    params["us_metadata"] = True
+    params["seed"] = 11
+    src = SourceInfo(
+        "in.mp4", "abc", 10.0, 1080, 1920, 30.0, True,
+        ColorTags("tv", "bt709", "bt709", "bt709"), mtime=1_760_000_000,
+    )
+    cmd = ffmpeg.build_render_cmd(src, params, REELS, "out.mp4")
+    assert _sublist(["-fflags", "+autobsf"], cmd)
+    assert _sublist(["-metadata", "encoder=Varimo"], cmd)
+    assert _sublist(["-movflags", "+faststart"], cmd)
+    tags = [cmd[i + 1] for i, x in enumerate(cmd) if x == "-metadata"]
+    assert any(t.startswith("location=") for t in tags)
+    stamps = {t for t in tags if t.startswith("creation_time=")}
+    assert stamps
+
+    other = make_params()
+    other["us_metadata"] = True
+    other["seed"] = 12
+    cmd2 = ffmpeg.build_render_cmd(src, other, REELS, "out.mp4")
+    tags2 = [cmd2[i + 1] for i, x in enumerate(cmd2) if x == "-metadata"]
+    assert {t for t in tags2 if t.startswith("creation_time=")} != stamps
+    assert [t for t in tags if t.startswith("location=")] != [
+        t for t in tags2 if t.startswith("location=")
+    ]

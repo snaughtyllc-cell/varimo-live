@@ -45,7 +45,7 @@ DEFAULT_FLOOR = FLOOR_BITS / 64.0  # 19/64 ≈ 0.297 → 30% UI
 MIN_PEER_BITS = 24
 DEFAULT_PEER = MIN_PEER_BITS  # alias
 MAX_PASSES = 3
-FRAME_FRACS = (0.25, 0.50, 0.75)
+FRAME_FRACS = (0.15, 0.30, 0.50, 0.70, 0.85)
 # Default SSIM canvas is portrait (9:16). Landscape / square sources use
 # ssim_canvas() so a 16:9 clip is not letterboxed into 9:16 (that inflated
 # uniqueness when Fast used to stretch landscape into 1080×1920).
@@ -181,28 +181,62 @@ def _ssim_pair(ref_path: str, dist_path: str) -> float:
     return float(match.group(1))
 
 
-def mean_ssim(path_a: str, path_b: str) -> float:
-    """Mean SSIM across the three TikFusion-aligned sample points."""
+def _source_time(frac: float, duration: float, video: dict | None) -> float:
+    """Variant playback time → matching timestamp in the *source* timeline.
+
+    Trim and speed shift content; sampling both files at plain duration fractions
+    compared different moments and inflated distance. Map back through trim and
+    speed (clamped to the kept span) so alignment is content, not duration.
+    """
+    v = video or {}
+    t = frac * duration
+    speed = float(v.get("speed") or 1.0)
+    try:
+        start = max(0.0, float(v.get("trim_s") or 0.0))
+        end = max(0.0, float(v.get("trim_end_s") or 0.0))
+    except (TypeError, ValueError):
+        start = end = 0.0
+    kept = max(0.1, duration - start - end)
+    return min(duration - 0.02, max(start, start + min(kept, t * speed)))
+
+
+def mean_ssim(
+    path_a: str, path_b: str,
+    *, params_a: dict | None = None, params_b: dict | None = None,
+) -> float:
+    """Mean SSIM across the five sample points, content-aligned.
+
+    ``params_a`` / ``params_b`` are the caller's ``{"video": ...}`` draws. When
+    absent (peer files from an older run) that side falls back to duration
+    fractions — same behaviour as before, still conservative.
+    """
     from .probe import probe
 
     info = probe(path_a, hash_content=False)
     canvas = ssim_canvas(info.width, info.height)
     dur_a = max(float(info.duration_s or 0.0), 0.1)
     dur_b = _probe_duration(path_b)
+    va = (params_a or {}).get("video") if params_a else None
+    vb = (params_b or {}).get("video") if params_b else None
     with tempfile.TemporaryDirectory(prefix="vm-ssim-") as tmp:
         scores: list[float] = []
         for i, frac in enumerate(FRAME_FRACS):
             fa = os.path.join(tmp, f"a_{i}.png")
             fb = os.path.join(tmp, f"b_{i}.png")
-            _extract_frame(path_a, frac * dur_a, fa, canvas=canvas)
-            _extract_frame(path_b, frac * dur_b, fb, canvas=canvas)
+            ta = _source_time(frac, dur_a, va)
+            tb = _source_time(frac, dur_b, vb)
+            _extract_frame(path_a, ta, fa, canvas=canvas)
+            _extract_frame(path_b, tb, fb, canvas=canvas)
             scores.append(_ssim_pair(fa, fb))
         return sum(scores) / len(scores)
 
 
-def bits_vs(path_a: str, path_b: str) -> int:
+def bits_vs(
+    path_a: str, path_b: str,
+    *, params_a: dict | None = None, params_b: dict | None = None,
+) -> int:
     """SSIM bits between two videos (TikFusion-style). Raises on probe/ffmpeg failure."""
-    return bits_from_ssim(mean_ssim(path_a, path_b))
+    return bits_from_ssim(mean_ssim(path_a, path_b, params_a=params_a, params_b=params_b))
 
 
 def score_uniqueness(
@@ -214,6 +248,7 @@ def score_uniqueness(
     copyid: str | bool | None = None,
     extra_heads: dict | None = None,
     attach_heads: bool = True,
+    variant_params: dict | None = None,
 ) -> dict:
     """Score variant uniqueness vs source.
 
@@ -235,7 +270,7 @@ def score_uniqueness(
         "bits": None,
     }
     try:
-        bits = bits_vs(src_path, variant_path)
+        bits = bits_vs(src_path, variant_path, params_b=variant_params)
         score = max(0.0, min(1.0, bits / 64.0))
         status = status_for_bits(bits, target=target)
         result = {

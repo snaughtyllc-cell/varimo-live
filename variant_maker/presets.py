@@ -72,7 +72,7 @@ MEDIUM = Preset(
     # ±32 px could not. Escalate's strong.hi sits below medium.lo.
     rebuild_scale=Range(0.67, 0.80),
     speed=Range(0.96, 1.04),
-    trim_s=Range(0.15, 0.50), crf=Range(19, 22), gop_choices=(48, 60, 90),
+    trim_s=Range(0.15, 0.50), crf=Range(19, 23), gop_choices=(48, 60, 90),
     loudnorm_i=Range(-15, -13), eq_gain_db=Range(-2, 2), eq_bands=2,
     pitch_pct=Range(-2.0, 2.0), aac_kbps=Range(128, 192),
 )
@@ -88,12 +88,38 @@ STRONG = Preset(
     grain=Range(10, 16), unsharp=Range(0.3, 0.45), warp_k1=Range(-0.020, 0.020),
     rebuild_scale=Range(0.50, 0.66),
     speed=Range(0.94, 1.06),
-    trim_s=Range(0.30, 0.85), crf=Range(20, 23), gop_choices=(60, 90, 120),
+    trim_s=Range(0.30, 0.85), crf=Range(20, 24), gop_choices=(60, 90, 120),
     loudnorm_i=Range(-16, -13), eq_gain_db=Range(-3, 3), eq_bands=2,
     pitch_pct=Range(-4.0, 4.0), aac_kbps=Range(128, 192),
 )
 
 PRESETS = {p.name: p for p in (SUBTLE, MEDIUM, STRONG)}
+
+
+# GPS metadata pool, US cities only (the Pages target US fans). Written as the mp4
+# `location` tag so the stripped-EXIF re-encode still carries a plausible origin.
+# Centroid per metro, +/-0.05 deg jitter added per variant at render time.
+US_LOCATIONS = (
+    (34.0522, -118.2437),  # Los Angeles
+    (32.7767, -96.7970),   # Dallas
+    (29.7604, -95.3698),   # Houston
+    (33.7490, -84.3880),   # Atlanta
+    (25.7617, -80.1918),   # Miami
+    (39.7392, -104.9903),  # Denver
+    (36.1627, -86.7816),   # Nashville
+    (47.6062, -122.3321),  # Seattle
+    (42.3314, -83.0458),   # Detroit
+    (39.9526, -75.1652),   # Philadelphia
+)
+
+
+def location_for(seed: int) -> tuple[float, float]:
+    """Stable metro pick + +/-0.05 deg jitter for one variant seed."""
+    import random
+
+    r = random.Random(int(seed) ^ 0x5EED10C)
+    lat, lon = US_LOCATIONS[r.randrange(len(US_LOCATIONS))]
+    return lat + r.uniform(-0.05, 0.05), lon + r.uniform(-0.05, 0.05)
 
 
 def get_preset(name: str) -> Preset:

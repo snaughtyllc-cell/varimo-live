@@ -7,13 +7,20 @@ VBR — CRF still picks quality). Returns the exact command string for the manif
 """
 from __future__ import annotations
 
+import random
 import shlex
 import subprocess
+from datetime import datetime, timedelta, timezone
 
 from .color import output_color_args, resolve_output_color
 from .filtergraph import build_audio_filters, build_video_filters
 from .platforms import Platform, x264_rate_args
+from .presets import location_for
 from .probe import SourceInfo
+
+# Fixed epoch for bitexact builds. creation_time alone carries the per-copy value,
+# so the tag stays distinct without pulling the other bitexact flags back in.
+BITEXACT_EPOCH = 0
 
 # None = not probed yet. Cached so has_rubberband() does not spawn ffmpeg per variant.
 _rubberband_cached: bool | None = None
@@ -60,6 +67,7 @@ def build_render_cmd(src: SourceInfo, params: dict, platform: Platform, out_path
     """PURE: assemble the full ffmpeg argv for one variant (unit-tested without ffmpeg)."""
     v = params["video"]
     a = params["audio"]
+    seed = int(params.get("seed") or 0)
     out_color = resolve_output_color(src.color)
 
     vf = build_video_filters(params, src, platform)
@@ -68,8 +76,27 @@ def build_render_cmd(src: SourceInfo, params: dict, platform: Platform, out_path
         "ffmpeg", "-y", "-v", "error",
         "-i", src.path,
         "-map_metadata", "-1",
-        "-fflags", "+bitexact",
     ]
+    if params.get("us_metadata"):
+        # Distinct file data for the platform fingerprint: a per-copy GPS position and a
+        # per-copy creation_time are the two tags that actually differ. URL is the
+        # plausible source the uploads claim to be reposts of.
+        lat, lon = location_for(seed)
+        # Per-copy wall clock (0–4 days after the source), not just the source mtime:
+        # ten copies of one clip must not share a creation_time.
+        r = random.Random(int(seed) ^ 0x717E5A)
+        stamp = datetime.fromtimestamp(int(src.mtime or BITEXACT_EPOCH), tz=timezone.utc)
+        stamp = stamp + timedelta(hours=r.randrange(0, 97), minutes=r.randrange(0, 60))
+        stamp = stamp.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        cmd += [
+            "-metadata", f"location={lat:+.4f}{lon:+.4f}/",
+            "-metadata", f"creation_time={stamp}",
+            "-metadata", "encoder=Varimo",
+            "-metadata:s:v", "encoder=Varimo",
+        ]
+    # +bitexact also strips the encoder tag, so stamped copies use +autobsf alone.
+    cmd.append("-fflags")
+    cmd.append("+bitexact" if not params.get("us_metadata") else "+autobsf")
     if use_complex:
         if not vf.endswith("]"):
             vf = f"{vf}[v]"
@@ -78,6 +105,8 @@ def build_render_cmd(src: SourceInfo, params: dict, platform: Platform, out_path
         cmd += ["-vf", vf, "-map", "0:v:0"]
     if src.has_audio:
         cmd += ["-map", "0:a:0"]
+    if params.get("us_metadata"):
+        cmd += ["-movflags", "+faststart"]
     cmd += [
         "-c:v", "libx264", "-preset", "medium",
         "-crf", str(v["crf"]), "-g", str(v["gop"]),

@@ -257,10 +257,19 @@ def _crop_filter(v: dict, duration_s: float, width: int | None = None, height: i
     xf = f"min(max({x0:.4f}+({x1:.4f}-{x0:.4f})*{s}{hand_x}\\,{x_lo:.4f})\\,{x_hi:.4f})"
     yf = f"min(max({y0:.4f}+({y1:.4f}-{y0:.4f})*{s}{hand_y}\\,{y_lo:.4f})\\,{y_hi:.4f})"
     crop = f"crop=iw*{keep}:ih*{keep}:(iw-iw*{keep})*{xf}:(ih-ih*{keep})*{yf}"
-    # 2× before crop, even-down after: half-pixel x/y, then the later platform scale.
+    # 2× before crop, halve to even after: half-pixel x/y precision. The trailing
+    # scale must divide by 2 — trunc(iw/2) alone stayed at 2× when the platform had
+    # no canvas and the chroma-cloud blend then mismatched its display size.
+    # Back to the exact source size (not a ratio): after crop, iw is the cropped
+    # 2× width, so trunc(iw/2)*2 would stay at 2×. With no platform canvas the
+    # chroma blend overlays at the source size and requires this exact match.
+    if width and height:
+        back = f"{int(width) // 2 * 2}:{int(height) // 2 * 2}"
+    else:
+        back = "trunc(iw/2)*2:trunc(ih/2)*2"
     return (
         f"scale=trunc(iw/2)*4:trunc(ih/2)*4,{crop},"
-        f"scale=trunc(iw/2)*2:trunc(ih/2)*2"
+        f"scale={back}"
     )
 
 
@@ -460,10 +469,27 @@ def build_video_filters(params: dict, src: SourceInfo, platform: Platform) -> st
         if dust:
             extras.append(_luma_dust_filter(dust, v.get("noise_seed")))
     if extras:
-        return f"{','.join(parts)},{','.join(extras)},format=yuv420p"
+        chain = f"{','.join(parts)},{','.join(extras)},format=yuv420p"
+    else:
+        parts.append("format=yuv420p")
+        chain = ",".join(parts)
 
-    parts.append("format=yuv420p")
-    return ",".join(parts)
+    # Pixel mix: shuffle a copy of the finished frame and blend it back over the
+    # untouched one at low opacity. shufflepixels permutes blocks globally, which
+    # alone reads as noise (11 dB PSNR, thumbnail SSIM 0.15); at 25% it keeps
+    # 23 dB and 0.89 against the original while still separating copy pairs hard.
+    # Only paid on peer-fail retries, so a clean pack is untouched.
+    mix = float(v.get("pixel_mix") or 0.0)
+    if mix > _EPS:
+        block = max(1, int(v.get("pixel_block") or 2))
+        seed = int(v.get("noise_seed") or 0) & 0xFFFFFFFF
+        opacity = min(1.0, max(0.05, mix))
+        return (
+            f"{chain},split[pm_main][pm_s];"
+            f"[pm_s]shufflepixels=m=block:w={block}:h={block}:s={seed},format=yuv420p[pm_p];"
+            f"[pm_p][pm_main]blend=all_mode=normal:all_opacity={opacity:.3f},format=yuv420p"
+        )
+    return chain
 
 
 def build_audio_filters(params: dict, src: SourceInfo, has_audio: bool) -> str:

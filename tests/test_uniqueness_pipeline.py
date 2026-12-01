@@ -543,7 +543,9 @@ def test_look_overlap_wall_clock_is_max_not_sum(monkeypatch, tmp_path):
     """Generate wait stays uniqueness-bound: stills overlap SSIM. MAE is after."""
     _stub_common(monkeypatch)
     started = threading.Barrier(2, timeout=2)
-    slice_s = 0.18
+    # 0.4s, not 0.18s: macOS thread spawn can add ~0.13s and at 0.18 that
+    # noise alone fails the 1.7x bound now and then.
+    slice_s = 0.4
     t_start: dict[str, float] = {}
     t_end: dict[str, float] = {}
 
@@ -893,7 +895,10 @@ def test_talking_head_peer_miss_does_not_escalate(monkeypatch, tmp_path):
         pipeline.uniqueness, "score_uniqueness",
         lambda src_path, variant_path, target=None: _ok_score(0.625, bits=40, status="ok"),
     )
-    cfg = _cfg(tmp_path, count=2, auto_tune=True, allow_creative_escalate=True)
+    cfg = _cfg(
+        tmp_path, count=2, auto_tune=True, allow_creative_escalate=True,
+        peer_gate="legacy",
+    )
     manifest = pipeline.run(cfg)
     v1, v2 = manifest.variants
     assert v1.preset_used == "medium"
@@ -1071,3 +1076,188 @@ def test_pipeline_record_scores_heads_after_uniqueness(monkeypatch, tmp_path):
     assert audio["sim"] == 0.82
     assert audio["via"] == "ffmpeg_s16le"
 
+
+
+
+def test_peer_enforce_ships_peer_fail_and_excludes_from_peer_set(monkeypatch, tmp_path):
+    """Enforce: a copy that never clears peers is not ok and must not seed the peer set."""
+    _stub_common(monkeypatch)
+    monkeypatch.setattr(pipeline, "sample", lambda preset, seed, **_kw: {
+        "video": {"rotate_deg": 0.0}, "audio": {}, "seed": seed,
+    })
+    monkeypatch.setattr(pipeline.uniqueness, "bits_vs", lambda *a, **k: 5)
+    monkeypatch.setattr(
+        pipeline.uniqueness, "score_uniqueness",
+        lambda *a, **k: _ok_score(0.7, bits=45, status="ok"),
+    )
+    cfg = _cfg(
+        tmp_path, count=2, uniq_strengths=[1.0], allow_creative_escalate=False,
+        peer_gate="enforce", peer_paths=["missing-peer.mp4"],
+    )
+    (tmp_path / "missing-peer.mp4").write_bytes(b"x")
+    manifest = pipeline.run(cfg)
+    assert manifest.variants[1].status == "peer_fail"
+    assert manifest.variants[1].uniqueness_status == "peer_below_target"
+
+
+def test_peer_enforce_pixel_mix_attempt_runs_once(monkeypatch, tmp_path):
+    """A peer miss gets exactly one pinned strong attempt that separates by pixel
+    mix, and keeps the source framing instead of pushing in on the face."""
+    _stub_common(monkeypatch)
+    samples = []
+
+    def fake_sample(preset, seed, **kw):
+        samples.append((preset.name, kw))
+        return {"video": {"rotate_deg": 0.0, "crop_keep": 0.9}, "audio": {}}
+
+    monkeypatch.setattr(pipeline, "sample", fake_sample)
+    monkeypatch.setattr(
+        pipeline, "classify_shot", lambda *a, **k: {"kind": "talking_head", "self_bits": 17},
+    )
+    monkeypatch.setattr(pipeline.uniqueness, "bits_vs", lambda *a, **k: 10)
+    monkeypatch.setattr(
+        pipeline.uniqueness, "score_uniqueness",
+        lambda *a, **k: _ok_score(0.6, bits=38, status="ok"),
+    )
+    cfg = _cfg(
+        tmp_path, count=2, auto_tune=True, allow_creative_escalate=True,
+        peer_gate="enforce",
+    )
+    manifest = pipeline.run(cfg)
+    v2 = manifest.variants[1]
+    assert v2.status == "peer_fail"
+    assert v2.preset_used == "strong"
+    # One ordinary re-roll (the escalate) plus exactly one pinned attempt.
+    pinned = [
+        p for p in samples
+        if p[1].get("strength") is None  # only the fallback samples without a draw strength
+    ]
+    assert len(pinned) == 1
+    assert pinned[0][0] == "strong"
+    video = manifest.variants[1].params["video"]
+    # Framing is untouched so the face stays the same size as the source.
+    assert video["crop_keep"] == 0.9
+    assert 0.2 <= video["pixel_mix"] <= 0.35
+    assert video["noise_seed"] > 0
+    assert video["pixel_block"] in (2, 3)
+    assert manifest.variants[1].escalated is True
+
+
+def test_peer_enforce_legacy_pushes_crop_when_pixel_mix_off(monkeypatch, tmp_path):
+    """With pixel mix disabled the pinned attempt keeps the old 0.78 push-in."""
+    _stub_common(monkeypatch)
+    monkeypatch.setattr(
+        pipeline, "sample", lambda *a, **k: {"video": {"rotate_deg": 0.0, "crop_keep": 0.9}, "audio": {}},
+    )
+    monkeypatch.setattr(
+        pipeline, "classify_shot", lambda *a, **k: {"kind": "talking_head", "self_bits": 17},
+    )
+    monkeypatch.setattr(pipeline.uniqueness, "bits_vs", lambda *a, **k: 10)
+    monkeypatch.setattr(
+        pipeline.uniqueness, "score_uniqueness",
+        lambda *a, **k: _ok_score(0.6, bits=38, status="ok"),
+    )
+    cfg = _cfg(
+        tmp_path, count=2, auto_tune=True, allow_creative_escalate=True,
+        peer_gate="enforce", pixel_mix=False,
+    )
+    manifest = pipeline.run(cfg)
+    v2 = manifest.variants[1]
+    assert v2.params["video"]["crop_keep"] == 0.78
+    assert "pixel_mix" not in v2.params["video"]
+    assert "shufflepixels" not in v2.ffmpeg_cmd
+
+
+def test_peer_legacy_leaves_talking_head_alone(monkeypatch, tmp_path):
+    _stub_common(monkeypatch)
+    monkeypatch.setattr(
+        pipeline, "classify_shot", lambda *a, **k: {"kind": "talking_head", "self_bits": 17},
+    )
+    monkeypatch.setattr(pipeline.uniqueness, "bits_vs", lambda *a, **k: 3)
+    monkeypatch.setattr(
+        pipeline.uniqueness, "score_uniqueness",
+        lambda *a, **k: _ok_score(0.6, bits=38, status="ok"),
+    )
+    cfg = _cfg(tmp_path, count=2, auto_tune=True, peer_gate="legacy")
+    manifest = pipeline.run(cfg)
+    assert [v.status for v in manifest.variants] == ["ok", "ok"]
+
+
+
+def test_peer_fallback_does_not_override_a_look_fail(monkeypatch, tmp_path):
+    _stub_common(monkeypatch)
+    monkeypatch.setattr(pipeline, "sample", lambda preset, seed, **_kw: {
+        "video": {"rotate_deg": 0.0, "crop_keep": 0.9}, "audio": {},
+    })
+    monkeypatch.setattr(pipeline.uniqueness, "bits_vs", lambda *a, **k: 4)
+    monkeypatch.setattr(
+        pipeline.uniqueness, "score_uniqueness",
+        lambda *a, **k: _ok_score(0.6, bits=38, status="ok"),
+    )
+    looks = iter([
+        {"look_status": "ok", "look_mae": 5.0, "look_mae_max": 6.0},
+        {"look_status": "ok", "look_mae": 5.0, "look_mae_max": 6.0},
+        {"look_status": "fail", "look_mae": 60.0, "look_mae_max": 70.0},
+    ])
+    monkeypatch.setattr(pipeline.look, "score_look", lambda *a, **k: next(looks, {
+        "look_status": "fail", "look_mae": 60.0, "look_mae_max": 70.0,
+    }))
+    cfg = _cfg(
+        tmp_path, count=2, auto_tune=True, allow_creative_escalate=True,
+        peer_gate="enforce",
+    )
+    manifest = pipeline.run(cfg)
+    v2 = manifest.variants[1]
+    # The 0.78 fallback failed look; the ordinary strong file was restored.
+    assert v2.params["video"]["crop_keep"] != 0.78
+    assert v2.status == "peer_fail"
+
+def _dry_canvases(count=10, seed=734121):
+    """Canvas sizes a real dry run would produce, one per copy (real probe/ffmpeg)."""
+    import pathlib
+    import re
+
+    fixture = pathlib.Path(__file__).with_name("fixtures") / "real_src.mp4"
+    config = {
+        "input": str(fixture), "out": "/tmp/dry-spaced", "count": count, "preset": "medium",
+        "platform": "reels", "quality_mode": "fast", "seed": seed, "motion": "off",
+        "canvas_jitter": True, "dry_run": True,
+    }
+    manifest = pipeline.run(config)
+    sizes = []
+    for variant in manifest.variants:
+        w, h = re.search(r"scale=(\d+):(\d+):force_original", variant.ffmpeg_cmd).groups()
+        sizes.append((int(w), int(h)))
+    return sizes
+
+
+def test_spaced_canvas_never_repeats_a_size():
+    """A uniform draw put two copies on 786x1396; size is the strongest lever."""
+    sizes = _dry_canvases()
+    assert len(set(sizes)) == len(sizes), f"duplicate canvas size: {sizes}"
+
+
+def test_pixel_mix_is_seeded_and_off_by_default():
+    """The filtergraph emits a seeded shuffle blend only when pixel_mix is set."""
+    from variant_maker import filtergraph
+    from variant_maker.probe import ColorTags, SourceInfo
+    from variant_maker.platforms import get_platform
+
+    src = SourceInfo("in.mp4", "deadbeef", 10.0, 1080, 1920, 30.0, True,
+                     ColorTags("tv", "bt709", "bt709", "bt709"))
+    params = {"video": {
+        "rotate_deg": 0.0, "crop_keep": 1.0, "brightness": 0.0, "contrast": 1.0,
+        "gamma": 1.0, "hue_deg": 0.0, "grain": 0.0, "unsharp": 0.0,
+        "speed": 1.0, "trim_s": 0.0, "trim_end_s": 0.0, "crf": 21, "gop": 60,
+    }, "audio": {}}
+
+    plain = filtergraph.build_video_filters(params, src, get_platform("none"))
+    assert "shufflepixels" not in plain
+
+    mixed = filtergraph.build_video_filters(
+        {"video": {**params["video"], "pixel_mix": 0.27, "pixel_block": 2, "noise_seed": 4242}},
+        src, get_platform("none"),
+    )
+    assert "shufflepixels=m=block:w=2:h=2:s=4242" in mixed
+    assert "all_opacity=0.270" in mixed
+    assert mixed.endswith("format=yuv420p")

@@ -856,3 +856,29 @@ def test_motion_off_params_render_static_crop():
     assert out.startswith("crop=iw*") and "sin(2*PI" not in out and "min(max(" not in out
     d = sample(MEDIUM, MOTION_OFF_SEEDS[0])["video"]
     assert "sin(2*PI" in filtergraph._crop_filter(d, 10.0)
+
+
+
+def test_out_fps_never_exceeds_source_rate():
+    for src_fps, cap in ((24, 24), (25, 25), (30, 30), (60, 60)):
+        for s in SEEDS[:60]:
+            got = sample(MEDIUM, s, fps=src_fps)["video"]["out_fps"]
+            assert got <= src_fps, (src_fps, got)
+
+
+def test_out_fps_keeps_low_choices_on_a_fast_source():
+    got = {sample(MEDIUM, s, fps=60)["video"]["out_fps"] for s in SEEDS[:80]}
+    assert {24, 25, 30} <= got
+
+
+def test_audio_motion_widens_music_but_not_speech():
+    speech = [sample(MEDIUM, s, rubberband=True, audio_uniqueness=True, audio_motion=0)
+              for s in SEEDS[:30]]
+    music = [sample(MEDIUM, s, rubberband=True, audio_uniqueness=True, audio_motion=3)
+             for s in SEEDS[:30]]
+    assert all(a["audio"]["pitch_pct"] == 0.0 or abs(a["audio"]["pitch_pct"]) <= 2.0
+               for a in speech)
+    assert max(abs(a["audio"]["pitch_pct"]) for a in music) > \
+        max(abs(a["audio"]["pitch_pct"]) for a in speech)
+    assert max(a["audio"]["loudnorm_i"] for a in music) > \
+        max(a["audio"]["loudnorm_i"] for a in speech)

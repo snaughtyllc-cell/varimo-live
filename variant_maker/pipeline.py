@@ -5,6 +5,7 @@ quality guard -> record) -> write manifest. Tier-2 neural stages inserted when q
 """
 from __future__ import annotations
 
+import inspect
 import os
 import random
 import shutil
@@ -13,6 +14,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from . import autotune, look, quality, uniqueness
+from .audiosig import classify_audio
 from .copyid import normalize_mode
 from .ffmpeg import has_rubberband, render_variant
 from .manifest import Manifest, VariantRecord
@@ -36,6 +38,14 @@ DEFAULT_UNIQUENESS_TARGET = uniqueness.DEFAULT_TARGET
 # Wider ladder so medium can clear the vs-source gate before the one creative escalate.
 DEFAULT_UNIQ_STRENGTHS = [1.0, 1.4, 1.8]
 DEFAULT_MIN_BITS_VS_PEERS = uniqueness.MIN_PEER_BITS
+# Canvas band and the minimum distance between two copies' scales. Size is the
+# biggest fingerprint lever; a collision wastes it, so the draw is spaced.
+JITTER_BAND = (0.72, 0.90)
+JITTER_MIN_GAP = 0.02
+# Blend opacity for the shuffle plate on a peer-fail retry. 0.25 measured 53 bits
+# against a 20-bit pair at 23 dB PSNR / 0.89 thumbnail SSIM; above ~0.4 it reads
+# as grit on skin.
+PIXEL_MIX_BAND = (0.22, 0.32)
 # Fast daily packs: one medium encode, then escalate. Five-step bisection on a
 # 720 talking-head that sits at 23 bits is how a Fast 20 hit executionTimeout.
 FAST_TUNE_MAX_ITERS = 1
@@ -43,6 +53,14 @@ FAST_TUNE_MAX_ITERS = 1
 # that same side through these magnitudes and stops at the first that clears 24.
 # 6% is the cap. A miss restores the everyday tilt.
 KEYSTONE_RAISE = (0.04, 0.06)
+
+
+def _accepts(fn, name: str) -> bool:
+    """True when a (possibly monkeypatched) callable takes keyword ``name``."""
+    try:
+        return name in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
 
 
 def use_face_protect(quality_mode: str | None) -> bool:
@@ -112,6 +130,9 @@ def run(config: dict, *, on_event=None) -> Manifest:
     else:
         rubberband = False
     config = {**config, "rubberband": rubberband, "audio_uniqueness": audio_uniqueness}
+    # Source audio signature (0..3) widens the audio draws for music-heavy clips.
+    # Classified once after probe so the per-variant RNG stays unchanged.
+    audio_sig = {"audio_motion": 0}
     # Opt-out of Varimo's own crop drift + handheld (a downstream layer adds motion).
     motion_off = config.get("motion") == "off"
 
@@ -143,7 +164,14 @@ def run(config: dict, *, on_event=None) -> Manifest:
 
     # Same-batch diversity: earlier accepted variants in this source run (TikFusion
     # crossPasses / minBitsVsCopies). Shared across workers when jobs > 1.
-    kept_paths: list[str] = []
+    # Copies made earlier for this source (a top-up run) are peers too, so a new
+    # copy must differ from those as well as from this run's.
+    # (path, video-params). Params let SSIM align sample times through each
+    # copy's own trim/speed instead of comparing different moments.
+    kept_paths: list[dict] = [
+        {"path": q, "video": None}
+        for q in (config.get("peer_paths") or []) if os.path.exists(q)
+    ]
     kept_lock = threading.Lock()
 
     # Tier 2 is lazy-imported and gated: hq requested AND the upscaler is actually usable.
@@ -153,24 +181,79 @@ def run(config: dict, *, on_event=None) -> Manifest:
     hq = neural is not None and neural.available()
 
     src = probe(input_path)
+    if audio_uniqueness and not dry_run:
+        audio_sig = classify_audio(src.path, src.duration_s)
     platform = resolve_platform(
         config["platform"],
         getattr(src, "width", None),
         getattr(src, "height", None),
     )
-    # Fast: never lanczos-upscale a sub-canvas source (720p IG → 1080 glitter).
-    # HQ Real-ESRGAN is the true upscaler and still targets the full social canvas.
-    if not hq:
+    # Per-copy destination size: TikFusion's copies carry random canvas sizes; a
+    # fixed canvas is a free match. Band 0.72–0.90 (TikFusion runs 0.56–0.75, but
+    # below 0.70 the 760-px floor collapses draws onto one size and softens faces).
+    jitter_on = bool(config.get("canvas_jitter", False))
+    if not hq and jitter_on:
+        def _canvas_for(vseed: int):
+            # Own RNG per seed: thread order must not change a copy's size.
+            j = random.Random(int(vseed) ^ 0xCA11A5).uniform(*JITTER_BAND)
+            return fit_platform_to_source(platform, src.width, src.height, jitter=j)
+
+    def _spaced_jitter(seeds: list[int]) -> dict[int, float]:
+        """Draw copy scales with a minimum gap so two copies never share a size.
+
+        A plain uniform draw over the 0.18 band put copies 3 and 6 on the same
+        786x1396 (the 20-bit worst pair of the 2026-12-01 run). Size is the
+        strongest lever we have, so an exact collision throws it away.
+        """
+        rng = random.Random(int(master_seed or 0) ^ 0x5CA1AB1E)
+        band = JITTER_BAND[1] - JITTER_BAND[0]
+        slot_w = band / max(1, count - 1)
+        keep = min(JITTER_MIN_GAP, slot_w * 0.9)
+        picks: dict[int, float] = {}
+        used: list[float] = []
+        for seed in seeds:
+            own = random.Random(int(seed) ^ 0xCA11A5)
+            best, best_gap = None, -1.0
+            for _ in range(24):
+                cand = own.uniform(*JITTER_BAND) + rng.uniform(-slot_w * 0.18, slot_w * 0.18)
+                cand = min(JITTER_BAND[1], max(JITTER_BAND[0], cand))
+                gap = min((abs(cand - u) for u in used), default=9.0)
+                if gap > best_gap:
+                    best, best_gap = cand, gap
+                if gap >= keep:
+                    break
+            picks[seed] = best if best is not None else own.uniform(*JITTER_BAND)
+            used.append(picks[seed])
+        return picks
+
+    jitter_picks: dict[int, float] = {}
+    # Fast without jitter: keep old no-upscale fit. HQ always targets the canvas.
+    if not hq and not jitter_on:
         platform = fit_platform_to_source(platform, src.width, src.height)
+    if not hq and jitter_on and count > 1:
+        jitter_picks = _spaced_jitter([derive_seed(master_seed, i) for i in range(1, count + 1)])
+
+    def _canvas_for_seed(vseed: int):
+        j = jitter_picks.get(int(vseed))
+        if j is None:
+            return _canvas_for(vseed)
+        return fit_platform_to_source(platform, src.width, src.height, jitter=j)
+
     shot_info = classify_shot(src.path, src.duration_s)
     shot_kind = shot_info.get("kind")
-    # Talking-head copies of a still face land ~13–17 peer bits even with
-    # different chroma seeds and strong grain. Escalating to strong tightens
-    # crop into 0.78 (the face-zoom we banned) and still fails peer. Vs-source
-    # already scores 55–65% on medium. Record peer bits; don't let them force
-    # strong or demote a passing vs-source score. Motion still uses the 24-bit
-    # peer floor. MIN_PEER_BITS stays 24.
-    peer_gate = shot_kind != "talking_head"
+    # Talking-head copies of a still face used to be exempt from the peer floor:
+    # escalating to strong tightened crop into 0.78 (the face-zoom we banned) and still
+    # failed. Real-library audit (2026-11-30): 132 of 601 copies shipped ok under the 24
+    # peer floor, and the floor never rejected. Two configs now exist.
+    #
+    # enforce (stylelab / new work): a sub-floor peer copy is re-rolled, then gets ONE
+    # fixed-crop strong attempt (crop_keep=0.78, x/y pinned) before the ship floor. This is
+    # what actually separates copies; the cap is explicit so it is not a general face-zoom.
+    # legacy: old demo behaviour, talking head exempt, peer only recorded.
+    peer_enforce = str(config.get("peer_gate", "enforce")).strip().lower() == "enforce"
+    # Peer-fail retries separate with a low-opacity pixel mix instead of a face-zoom.
+    pixel_mix_on = bool(config.get("pixel_mix", True))
+    peer_gate = peer_enforce or shot_kind != "talking_head"
 
     def _name(vseed: int) -> str:
         return clip_filename(vseed)
@@ -183,10 +266,13 @@ def run(config: dict, *, on_event=None) -> Manifest:
             [platform.width, platform.height]
             if platform.width and platform.height else None
         ),
+        "canvas_jitter": bool(jitter_on and not hq),
+        "canvas_band": [0.72, 0.90] if (jitter_on and not hq) else None,
         "quality_mode": config.get("quality_mode", "fast"),
         "auto_tune": bool(auto_tune),
         "rubberband": bool(rubberband),
         "audio_uniqueness": bool(audio_uniqueness),
+        "audio_signature": audio_sig,
         "protect": False,
         "count": count,
         "shot": shot_info,
@@ -210,13 +296,15 @@ def run(config: dict, *, on_event=None) -> Manifest:
                 preset, vseed, rubberband=rubberband, duration_s=src.duration_s,
                 shot=shot_kind, width=src.width, height=src.height,
                 audio_uniqueness=audio_uniqueness, motion_off=motion_off,
+                audio_motion=audio_sig["audio_motion"], fps=getattr(src, "fps", None),
             )
             if use_face_protect(config.get("quality_mode")):
                 params = protect.apply_to_params(params)
             _apply_variant_policy(params, vseed, preset, shot_kind, rotate_off, config)
+            vplatform = _canvas_for_seed(vseed) if (jitter_on and not hq) else platform
             if hq:
                 params = disable_fast_pixel_ops(params)
-            _, cmd = render_variant(src, params, platform, path, dry_run=True)
+            _, cmd = render_variant(src, params, vplatform, path, dry_run=True)
             print(f"[{i}/{count}] {fname}\n  {cmd}")
             records.append(VariantRecord(index=i, filename=fname, seed=vseed,
                                          params=params, ffmpeg_cmd=cmd, status="dry-run"))
@@ -262,17 +350,19 @@ def run(config: dict, *, on_event=None) -> Manifest:
                 duration_s=src.duration_s, shot=shot_kind,
                 width=src.width, height=src.height,
                 audio_uniqueness=audio_uniqueness, motion_off=motion_off,
+                audio_motion=audio_sig["audio_motion"], fps=getattr(src, "fps", None),
             )
             if protect_frame is not None:
                 from .neural import protect
                 params = protect.apply_to_params(params, frame_path=protect_frame)
             _apply_variant_policy(params, vseed, use_preset, shot_kind, rotate_off, config)
+            vplatform = _canvas_for_seed(vseed) if (jitter_on and not hq) else platform
             if hq:
                 params = disable_fast_pixel_ops(params)
             if hq:
                 _, cmd, nops = neural.upscale_clip(src, params, path, platform=platform)
             else:
-                _, cmd = render_variant(src, params, platform, path)
+                _, cmd = render_variant(src, params, vplatform, path)
                 nops = []
             if not gate_quality:
                 # Uniqueness miss will discard this encode. Do not pay VMAF on it.
@@ -312,7 +402,7 @@ def run(config: dict, *, on_event=None) -> Manifest:
             except (OSError, ValueError, subprocess.CalledProcessError):
                 return {}
 
-        def _score_uniqueness_now() -> dict:
+        def _score_uniqueness_now(video: dict | None = None) -> dict:
             # Extra kwargs only when enabled so existing test fakes stay valid.
             # record: SSIM only on this thread (Generate wait). Chromaprint
             # attaches after uniqueness on the kept file. gate still fuses here.
@@ -321,10 +411,12 @@ def run(config: dict, *, on_event=None) -> Manifest:
                 extra = {"copyid": "gate"}
             elif copyid_mode == "record":
                 extra = {"copyid": "record", "attach_heads": False}
+            if video is not None and _accepts(uniqueness.score_uniqueness, "variant_params"):
+                extra = {**extra, "variant_params": {"video": video}}
             scored = uniqueness.score_uniqueness(
                 src.path, path, target=uniqueness_target, **extra,
             )
-            return _apply_peer_status(scored, _peer_bits(path))
+            return _apply_peer_status(scored, _peer_bits(path, video))
 
         def _look_then_uniqueness(video: dict | None = None) -> dict:
             """Stills on the card first. Uniqueness work starts immediately.
@@ -339,15 +431,15 @@ def run(config: dict, *, on_event=None) -> Manifest:
             from the attempt so crop/trim MAE aligns.
             """
             nonlocal look_info
+            look_video = video
+            if look_video is None and r is not None:
+                look_video = (r.get("params") or {}).get("video")
             with ThreadPoolExecutor(max_workers=1) as look_ex:
-                uniq_f = look_ex.submit(_score_uniqueness_now)
+                uniq_f = look_ex.submit(_score_uniqueness_now, look_video)
                 look_info = {**look_info, **_write_look_stills()}
                 _emit_looking()
                 emit("uniqueness", index=i)
                 scored = uniq_f.result()
-            look_video = video
-            if look_video is None and r is not None:
-                look_video = (r.get("params") or {}).get("video")
             look_info = {
                 **look_info,
                 **look.score_look(src.path, path, video=look_video),
@@ -432,12 +524,92 @@ def run(config: dict, *, on_event=None) -> Manifest:
             u = snap["u"]
             r = snap["r"]
 
-        def _peer_bits(variant_path: str) -> int | None:
+        def _try_peer_strong() -> None:
+            """One last attempt for a copy that is unique vs source but twins a peer.
+
+            Strong at the usual 0.88–0.93 does not move a still face enough (the
+            face-zoom lesson was about *unbudgeted* 0.72). This is exactly one
+            pinned 0.78 crop: same face framing, no drift, no handheld. Look fail
+            restores the ordinary file. Never escalates beyond one attempt.
+            """
+            nonlocal r, u, look_info, preset_used, escalated, peer_fixed
+            if not peer_enforce or peer_fixed or r is None:
+                return
+            peer_min = u.get("min_bits_vs_peers")
+            if peer_min is None or peer_min >= min_bits_vs_peers:
+                return
+            if look_info.get("look_status") == "fail":
+                return
+            snap = path + ".peer_before.mp4"
+            shutil.copy2(path, snap)
+            prev = dict(u)
+            prev_r = r
+            prev_look = dict(look_info)
+            prev_preset = preset_used
+            emit("escalating", index=i)
+            strong = get_preset("strong")
+            params = sample(
+                strong, vseed, rubberband=rubberband, duration_s=src.duration_s,
+                shot=shot_kind, width=src.width, height=src.height,
+                audio_uniqueness=audio_uniqueness, motion_off=motion_off,
+                audio_motion=audio_sig["audio_motion"], fps=getattr(src, "fps", None),
+            )
+            video = dict(params.get("video") or {})
+            # A twin copy is fixed geometrically, not by another push-in: keep the
+            # original crop framing so the face does not change size. The separator
+            # is the pixel mix below. (0.78 face-zoom kept the face bigger than the
+            # source; it is still used when pixel mix is off.)
+            if not pixel_mix_on:
+                video["crop_keep"] = (
+                    0.78 if shot_kind == "talking_head"
+                    else min(0.84, float(video.get("crop_keep") or 0.84))
+                )
+                video["crop_x_end_frac"] = video.get("crop_x_frac", 0.5)
+                video["crop_y_end_frac"] = video.get("crop_y_frac", 0.5)
+                video["crop_hand_amp_x"] = 0.0
+                video["crop_hand_amp_y"] = 0.0
+            else:
+                prng = random.Random(int(vseed) ^ 0x9E7C1E)
+                video["pixel_mix"] = round(prng.uniform(*PIXEL_MIX_BAND), 3)
+                video["pixel_block"] = prng.choice((2, 2, 3))
+                video["noise_seed"] = prng.randrange(1, 2 ** 31)
+                video["crop_hand_amp_x"] = 0.0
+                video["crop_hand_amp_y"] = 0.0
+            params = {**params, "video": video}
+            _apply_variant_policy(params, vseed, strong, shot_kind, rotate_off, config)
+            peer_fixed = True
+            preset_used = strong.name
+            escalated = True
+            if protect_frame is not None:
+                from .neural import protect
+                params = protect.apply_to_params(params, frame_path=protect_frame)
+            vplatform = _canvas_for_seed(vseed) if (jitter_on and not hq) else platform
+            if hq:
+                _, cmd, nops = neural.upscale_clip(src, params, path, platform=platform)
+            else:
+                _, cmd = render_variant(src, params, vplatform, path)
+                nops = []
+            r = {**r, "params": params, "cmd": cmd, "neural_ops": nops,
+                 "vmaf": None, "passed": True}
+            u = _look_then_uniqueness()
+            if look_info.get("look_status") == "fail":
+                os.replace(snap, path)
+                u = prev
+                r = prev_r
+                look_info = prev_look
+                preset_used = prev_preset
+                escalated = prev_preset != preset.name
+                look_info = {**look_info, **_write_look_stills()}
+                _emit_looking()
+                return
+            if os.path.isfile(snap):
+                os.remove(snap)
+
+        def _peer_bits(variant_path: str, video: dict | None = None) -> int | None:
             """Lowest SSIM bits vs earlier kept variants; None if no peers yet.
 
-            Talking-head skips this (peer_gate is off) — still-face copies land
-            ~13 bits even at strong, and 8×8 ffmpeg SSIM on wave 2 of a Fast 20
-            was ~160s per uniqueness check.
+            Talking-head under ``peer_gate="legacy"`` skips this (still-face
+            copies land ~13 bits even at strong). ``enforce`` compares every shot.
             """
             if not peer_gate:
                 return None
@@ -446,9 +618,15 @@ def run(config: dict, *, on_event=None) -> Manifest:
             if not peers:
                 return None
             scores: list[int] = []
+            mine = {"video": video} if video is not None else None
+            aligned = _accepts(uniqueness.bits_vs, "params_a")
             for peer in peers:
+                kw = (
+                    {"params_a": mine, "params_b": {"video": peer["video"]}}
+                    if aligned and peer.get("video") else {}
+                )
                 try:
-                    scores.append(uniqueness.bits_vs(variant_path, peer))
+                    scores.append(uniqueness.bits_vs(variant_path, peer["path"], **kw))
                 except (OSError, subprocess.CalledProcessError, ValueError, TypeError):
                     continue
             return min(scores) if scores else None
@@ -481,6 +659,7 @@ def run(config: dict, *, on_event=None) -> Manifest:
         preset_used = preset.name
         escalated = False
         keystone_escalated = False
+        peer_fixed = False
         r = None
         u = {
             "uniqueness": None, "uniqueness_status": "unknown",
@@ -620,6 +799,14 @@ def run(config: dict, *, on_event=None) -> Manifest:
                     escalated = True
                     _restore_medium_if_look_fail(snap)
 
+        if (
+            peer_enforce
+            and allow_creative_escalate
+            and u.get("min_bits_vs_peers") is not None
+            and u["min_bits_vs_peers"] < min_bits_vs_peers
+        ):
+            _try_peer_strong()
+
         # record: fingerprint the kept file once, after SSIM/MAE. Do not pay
         # Chromaprint on every autotune attempt. gate already fused above.
         if copyid_mode == "record" and not u.get("heads"):
@@ -648,8 +835,17 @@ def run(config: dict, *, on_event=None) -> Manifest:
             spatial_vmaf = r["neural_ops"][0]["spatial_vmaf"]
             spatial_ok = spatial_vmaf >= corruption_floor
 
+        peer_min = u.get("min_bits_vs_peers")
+        peer_miss = (
+            peer_enforce and peer_min is not None and peer_min < min_bits_vs_peers
+        )
         if spatial_ok is False:
             status = "corrupt"
+        elif peer_miss:
+            # Source distance can pass while the copy still twins an earlier copy.
+            # Never label that ok; the farm/harvest counts ok as delivered.
+            u["uniqueness_status"] = "peer_below_target"
+            status = "peer_fail"
         elif uniqueness.status_for_bits(u.get("bits"), target=uniqueness_target) == "below_floor":
             # Missed 24 after the hunt, and missed the 19-bit / 30% post-escalate
             # ship floor. Do not count this as a delivered ok file.
@@ -664,6 +860,7 @@ def run(config: dict, *, on_event=None) -> Manifest:
             "vmaf": round(r["vmaf"], 2), "histogram_ok": r["histogram_ok"],
             "regen_count": r["regen_count"], "passed": r["passed"],
             "spatial_vmaf": spatial_vmaf, "spatial_ok": spatial_ok,
+            "width": info.width, "height": info.height,
             "bits": u.get("bits"),
             "min_bits_vs_peers": u.get("min_bits_vs_peers"),
             "look_status": look_info.get("look_status"),
@@ -676,9 +873,9 @@ def run(config: dict, *, on_event=None) -> Manifest:
             ),
         }
         # Accept into the peer set only when we ship a usable file.
-        if status not in ("corrupt", "uniqueness_fail") and os.path.exists(path):
+        if status not in ("corrupt", "uniqueness_fail", "peer_fail") and os.path.exists(path):
             with kept_lock:
-                kept_paths.append(path)
+                kept_paths.append({"path": path, "video": (r.get("params") or {}).get("video")})
 
         emit(
             "done", index=i, status=status, quality=quality_info, filename=fname,

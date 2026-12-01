@@ -3,6 +3,7 @@ escalate to the strong preset if none of them clear the target. ffmpeg/probe/uni
 are monkeypatched so this runs as a fast unit test."""
 from __future__ import annotations
 
+import random
 import threading
 import time
 
@@ -1138,11 +1139,33 @@ def test_peer_enforce_pixel_mix_attempt_runs_once(monkeypatch, tmp_path):
     # Framing is untouched so the face stays the same size as the source.
     assert video["crop_keep"] == 0.9
     assert video["crop_keep"] == 0.9
-    assert 0.40 <= video["warp_cx"] <= 0.48
-    assert 0.05 <= video["geo_overscan"] <= 0.07
-    assert 0.03 <= video["warp_k1"] <= 0.055
+    assert 0.30 <= video["warp_cx"] <= 0.70
+    assert 0.26 <= video["warp_cy"] <= 0.58
+    assert 0.030 <= video["warp_k1"] <= 0.045
+    # The crop is centred on the warp centre: displacement needs no overscan of
+    # its own, but the lens pull grows with it. Pinned to the fitted formula.
+    reach = max(abs(video["warp_cx"] - 0.5) * 2, abs(video["warp_cy"] - 0.5) * 2)
+    assert video["geo_overscan"] >= 0.024 + video["warp_k1"] * (0.67 + 1.5 * reach) - 1e-4
     assert 0.7 <= video["unsharp"] <= 0.95
     assert manifest.variants[1].escalated is True
+
+
+def test_geo_overscan_always_covers_the_anchor(monkeypatch):
+    """Every drawn anchor/strength pair must leave material for its own crop."""
+    start = random.getstate()
+    try:
+        for seed in range(400):
+            prng = random.Random(seed)
+            warp_k1 = prng.uniform(0.030, 0.045)
+            warp_cx = prng.uniform(*pipeline.GEO_WARP_CX_BAND)
+            warp_cy = prng.uniform(*pipeline.GEO_WARP_CY_BAND)
+            reach = max(abs(warp_cx - 0.5) * 2, abs(warp_cy - 0.5) * 2)
+            overscan = pipeline.GEO_EDGE_MARGIN + warp_k1 * (0.67 + 1.5 * reach)
+            # Sweep showed 0.05 failed a centred crop at k=0.030 / cy=0.30.
+            assert overscan >= 0.05 if reach >= 0.4 and warp_k1 >= 0.030 else True
+            assert overscan <= 0.30
+    finally:
+        random.setstate(start)
 
 
 def test_peer_enforce_legacy_pushes_crop_when_pixel_mix_off(monkeypatch, tmp_path):

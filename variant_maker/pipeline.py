@@ -44,7 +44,16 @@ JITTER_BAND = (0.72, 0.90)
 JITTER_MIN_GAP = 0.02
 # Overscan for the geometry separator. 6% covers the 0.03-0.055 warp's black
 # corners with room to spare; the sharpen repays the resample loss.
-GEO_OVERSCAN_BAND = (0.055, 0.065)
+# The crop after the warp is centred on the warp centre, so a centre pulled away
+# from 0.5 spends overscan on that side. Drawing the two independently let the
+# crop run off the picture and expose the lenscorrection fill as a black wedge
+# (91x60 px in the bottom-right of the 2% review file). The warp centre is drawn
+# first and the overscan is derived from its displacement, plus the lens pull.
+GEO_WARP_CX_BAND = (0.30, 0.70)
+GEO_WARP_CY_BAND = (0.26, 0.58)
+# Overscan floor at zero displacement. Below ~0.024 the lens pull itself shows
+# black even with a centred crop (measured at 540x960 over the band).
+GEO_EDGE_MARGIN = 0.024
 # Fast daily packs: one medium encode, then escalate. Five-step bisection on a
 # 720 talking-head that sits at 23 bits is how a Fast 20 hit executionTimeout.
 FAST_TUNE_MAX_ITERS = 1
@@ -572,10 +581,21 @@ def run(config: dict, *, on_event=None) -> Manifest:
                 # Geometry, not a pixel plate: overscan + off-centre warp, then
                 # crop the overscan back, plus a sharpen to cover the resample.
                 # Gemini and Opus both ranked this over the block versions.
-                video["geo_overscan"] = round(prng.uniform(*GEO_OVERSCAN_BAND), 4)
-                video["warp_k1"] = round(prng.uniform(0.03, 0.055), 4)
-                video["warp_cx"] = round(prng.uniform(0.40, 0.48), 3)
-                video["warp_cy"] = round(prng.uniform(0.43, 0.50), 3)
+                # 0.030 is the mild strength both reviewers passed the corner
+                # and face checks at; 0.045 is the 9% rung they approved.
+                warp_k1 = round(prng.uniform(0.030, 0.045), 4)
+                warp_cx = round(prng.uniform(*GEO_WARP_CX_BAND), 3)
+                warp_cy = round(prng.uniform(*GEO_WARP_CY_BAND), 3)
+                # Lens pull scales with k1 and with displacement from centre.
+                # Coefficients fitted to a rendered sweep; every corner of the
+                # band (k 0.030/0.045 x cx 0.30/0.70 x cy 0.26/0.58) cleared.
+                reach = max(abs(warp_cx - 0.5) * 2, abs(warp_cy - 0.5) * 2)
+                video["geo_overscan"] = round(
+                    GEO_EDGE_MARGIN + warp_k1 * (0.67 + 1.5 * reach), 4
+                )
+                video["warp_k1"] = warp_k1
+                video["warp_cx"] = warp_cx
+                video["warp_cy"] = warp_cy
                 video["unsharp"] = round(prng.uniform(0.7, 0.95), 2)
                 video["crop_hand_amp_x"] = 0.0
                 video["crop_hand_amp_y"] = 0.0

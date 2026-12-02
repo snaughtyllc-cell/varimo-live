@@ -49,7 +49,10 @@ FLOOR_BITS = 15
 DEFAULT_FLOOR = FLOOR_BITS / 64.0  # 15/64 ≈ 0.234 → 23% UI
 # Mean required before a 15–17 minimum may ship: everything else must be healthy.
 MEAN_FLOOR_BITS = 19
-# Same-batch peer floor, also on the weakest position.
+# Same-batch peer floor, also on the weakest position. Kept at 18, not dropped
+# to TikFusion's 15: the A/B on 2026-12-02 showed the fixed draw clears 18 on
+# 42 of 45 pairs with a 22 median, so 15 was leaving usable margin unused. The
+# mean floor stays as the one-soft-instant safety valve.
 MIN_PEER_BITS = 18
 DEFAULT_PEER = MIN_PEER_BITS  # alias
 MAX_PASSES = 3

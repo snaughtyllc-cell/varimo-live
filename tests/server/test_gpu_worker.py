@@ -1,5 +1,6 @@
 import os
 
+from variant_maker import pipeline
 from variant_maker.server import gpu_worker
 from tests.server.fakes import FakeObjectStore
 
@@ -140,7 +141,7 @@ def test_fast_worker_parallelizes_20_pack_even_without_jobs_key(monkeypatch, tmp
         "quality_mode": "fast",
     })
     assert captured["jobs"] == 8
-    assert captured["uniqueness_target"] == 24 / 64
+    assert captured["uniqueness_target"] == pipeline.DEFAULT_UNIQUENESS_TARGET
 
 
 def test_fast_worker_honors_payload_jobs_when_container_reports_one_cpu(monkeypatch, tmp_path):

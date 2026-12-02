@@ -278,12 +278,20 @@ def test_twenty_bits_on_first_pass_still_escalates(monkeypatch, tmp_path):
 
 
 def test_bottom_tilt_raise_keeps_the_same_side(monkeypatch, tmp_path):
-    """A short score on a bottom tilt steps to -4%, not a top tilt."""
+    """The raise keeps whatever side the policy gave this copy.
+
+    The drawn sign is no longer what renders: _apply_variant_policy re-signs tilt
+    by copy index so no two adjacent copies share a side. The invariant here is
+    that a bottom tilt still steps *down* (more negative), never across to a top.
+    """
     _stub_common(monkeypatch)
     seen = []
 
     def fake_sample(preset, seed, **_kw):
         return {"video": {"rotate_deg": 0.0, "keystone_a": -0.02}, "audio": {}}
+
+    def fake_policy(params, *_a, **_kw):
+        params["video"]["keystone_a"] = -0.02
 
     def fake_render(src, params, platform, path, dry_run=False):
         seen.append(params["video"].get("keystone_a"))
@@ -291,6 +299,7 @@ def test_bottom_tilt_raise_keeps_the_same_side(monkeypatch, tmp_path):
         return (path, "ffmpeg -y fake")
 
     monkeypatch.setattr(pipeline, "sample", fake_sample)
+    monkeypatch.setattr(pipeline, "_apply_variant_policy", fake_policy)
     monkeypatch.setattr(pipeline, "render_variant", fake_render)
     n = {"scores": 0}
 

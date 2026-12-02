@@ -926,3 +926,31 @@ def test_same_seed_never_reuses_a_tilt_side_twice_in_a_row():
         )
         # apply_variant_policy is what alternates; the sampler still draws a side.
         assert spaced > 0
+
+
+def test_exposure_covers_every_same_side_pair():
+    """Two- and four-apart copies share a tilt side, so exposure must carry them.
+
+    Flipping exposure on the tilt cadence left two-apart copies identical on
+    exposure *and* 0.5% apart on tilt; the 2026-12-02 A/B measured those pairs
+    at 13-14. Three exposure levels on a three-slot cycle guarantee a
+    difference at both distances without touching skin hue.
+    """
+    import importlib
+    pipeline = importlib.import_module("variant_maker.pipeline")
+    _apply_variant_policy = pipeline._apply_variant_policy
+    from variant_maker.presets import get_preset
+
+    preset = get_preset("medium")
+    values = []
+    for index in range(1, 11):
+        params = {"video": {"keystone_a": 0.02, "brightness": 0.0, "rotate_deg": 0.9}, "audio": {}}
+        _apply_variant_policy(params, 1, index, preset, "talking_head", True, {"us_metadata": False})
+        values.append(params["video"]["brightness"])
+
+    # Slots are two copies wide, so adjacent copies share a level. Adjacent
+    # separation is carried by tilt (opposite sides, 1.6-3.6%); exposure has
+    # to carry the pairs that share a tilt side, which are two and four apart.
+    for gap in (2, 4):
+        for i in range(len(values) - gap):
+            assert abs(values[i] - values[i + gap]) > 1e-9, (gap, i, values)

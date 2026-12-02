@@ -257,9 +257,14 @@ def test_variant_policy_alternates_adjacent_tilt_and_spaces_same_parity():
         assert tilts[i] * tilts[i + 1] < 0
     for i in range(8):
         assert rolls[i] * rolls[i + 2] < 0
-    # Exposure flips with the tilt, so every adjacent pair differs on two axes.
-    for i in range(9):
-        assert bright[i] * bright[i + 1] < 0
+    # Exposure runs a three-level cycle on the two-apart cadence: every
+    # adjacent, two-apart and four-apart pair differs on it. Flipping it with
+    # the tilt left same-side pairs identical on exposure (2026-12-02 A/B).
+    # Adjacent copies share an exposure level (slots are two wide); tilt
+    # carries adjacency. Exposure must cover the same-side distances.
+    for gap in (2, 4):
+        for i in range(10 - gap):
+            assert abs(bright[i] - bright[i + gap]) > 1e-9
     # No same-parity pair may repeat a side and magnitude.
     for i in range(8):
         assert abs(tilts[i] - tilts[i + 2]) >= 0.003

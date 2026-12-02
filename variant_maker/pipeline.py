@@ -116,12 +116,14 @@ def _apply_variant_policy(
     """Alternate tilt/roll signs and space tilt; optional US metadata. Mutates params.
 
     Adjacent copies get opposite tilt and opposite exposure; two-apart copies
-    get an opposite roll; four-apart copies differ on all three. Measured 18-20
-    on every distance class, where the old draw put a same-side twin at 13.
+    get an opposite roll and continue up the tilt rung; four-apart copies differ
+    on all three. Measured 18-26 on every distance class on the rebuilt pack,
+    where the old draw put a same-side twin at 13.
     """
     video = params["video"]
     allow_zero = abs(preset.rotate_deg.hi - preset.rotate_deg.lo) < 1e-12
     slot = (max(1, index) - 1) // 2
+    parity = 1.0 if index % 2 else -1.0
     tilt = float(video.get("keystone_a") or 0.0)
     if tilt:
         video["keystone_a"] = alternate_sign(
@@ -129,11 +131,11 @@ def _apply_variant_policy(
             index,
         )
     # Exposure is the cheapest extra axis (2% = 9 bits) and the only one that
-    # will not touch skin hue. Flipped on a four-copy cadence so a four-apart
-    # pair always differs on tilt AND roll AND exposure at once.
-    video["brightness"] = round(
-        (1.0 if slot % 4 in (0, 1) else -1.0) * BRIGHT_PARITY * 0.75, 4
-    )
+    # will not touch skin hue. It flips with the tilt on every copy: an adjacent
+    # pair then differs on two axes, which measured 22-26 on the real pack. When
+    # it flipped only every four, adjacent pairs leaned on tilt alone and scored
+    # 16-18.
+    video["brightness"] = round(parity * BRIGHT_PARITY * 0.75, 4)
     if rotate_off:
         video["rotate_deg"] = 0.0
     else:

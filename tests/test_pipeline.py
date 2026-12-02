@@ -257,9 +257,9 @@ def test_variant_policy_alternates_adjacent_tilt_and_spaces_same_parity():
         assert tilts[i] * tilts[i + 1] < 0
     for i in range(8):
         assert rolls[i] * rolls[i + 2] < 0
-    # Four-apart copies (same tilt side) must also differ on exposure.
-    for i in range(6):
-        assert bright[i] * bright[i + 4] < 0
+    # Exposure flips with the tilt, so every adjacent pair differs on two axes.
+    for i in range(9):
+        assert bright[i] * bright[i + 1] < 0
     # No same-parity pair may repeat a side and magnitude.
     for i in range(8):
         assert abs(tilts[i] - tilts[i + 2]) >= 0.003

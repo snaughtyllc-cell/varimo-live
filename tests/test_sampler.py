@@ -909,7 +909,7 @@ def test_spaced_magnitude_keeps_same_parity_copies_apart():
     for i in range(len(values)):
         assert TILT_BAND[0] - 1e-9 <= values[i] <= TILT_BAND[1] + 1e-9
     for i in range(len(values) - 2):
-        assert abs(values[i] - values[i + 2]) >= 0.006 - 1e-9
+        assert abs(values[i] - values[i + 2]) >= 0.005 - 1e-9
     # Two-apart pairs are carried by roll, so the roll must actually flip there.
     for i in range(1, 10):
         assert roll_sign(1.0, i) != roll_sign(1.0, i + 2)

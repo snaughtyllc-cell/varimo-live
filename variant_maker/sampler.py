@@ -127,10 +127,10 @@ _ROTATE_SAFE_MOTION = (0.7, 1.3)
 # (face crisp, all corners clean once overscan covered it), so the head band
 # widens to the motion band. Adjacent copies still sit >= 1.2 deg apart.
 _ROTATE_SAFE_HEAD = (0.6, 1.2)
-# Owning band for the tilt rung. Gemini passed 2% as a camera tilt and called
-# 3.6% a face warp, so the base tilt stays at 1.6% and only the ladder raises it.
-# Roll walks DOWN the band as tilt walks UP, so a pair far apart differs on both.
-TILT_BAND = (0.016, 0.040)
+# Owning band for the tilt rung. Gemini passed 4% but called 3.2 the safe ceiling
+# ("beyond that the forehead/chin risks widening"), so the top sits at 3.6 and
+# only a retry ladder goes higher. Roll walks DOWN the band as tilt walks UP.
+TILT_BAND = (0.016, 0.036)
 ROLL_BAND = (0.6, 1.2)
 # Exposure parity step. 2% measured 9 bits on its own; the policy applies 1.5%.
 BRIGHT_PARITY = 0.02

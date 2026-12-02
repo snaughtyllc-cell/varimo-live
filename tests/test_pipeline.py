@@ -34,22 +34,22 @@ def test_default_uniqueness_target_is_18_bits_at_the_weakest_position():
 def test_apply_variant_policy_safe_rotate_and_optional_us_metadata():
     """Studio/CLI default is safe. never still zeros. US tags stay opt-in."""
     motion = {"video": {"rotate_deg": 0.1}, "audio": {}}
-    pipeline._apply_variant_policy(motion, 99, MEDIUM, "motion", False, {"us_metadata": True})
-    assert motion["video"]["rotate_deg"] == pytest.approx(0.7)
+    pipeline._apply_variant_policy(motion, 99, 1, MEDIUM, "motion", False, {"us_metadata": True})
+    assert motion["video"]["rotate_deg"] == pytest.approx(1.2)
     assert motion["us_metadata"] is True
     assert motion["video"]["us_metadata_seed"] == 99
 
     head = {"video": {"rotate_deg": -2.0}, "audio": {}}
-    pipeline._apply_variant_policy(head, 1, MEDIUM, "talking_head", False, {})
-    assert head["video"]["rotate_deg"] == pytest.approx(-0.8)
+    pipeline._apply_variant_policy(head, 1, 1, MEDIUM, "talking_head", False, {})
+    assert head["video"]["rotate_deg"] == pytest.approx(1.2)
     assert "us_metadata" not in head
 
     never = {"video": {"rotate_deg": 1.2}, "audio": {}}
-    pipeline._apply_variant_policy(never, 1, MEDIUM, "motion", True, {})
+    pipeline._apply_variant_policy(never, 1, 1, MEDIUM, "motion", True, {})
     assert never["video"]["rotate_deg"] == 0.0
 
     subtle = {"video": {"rotate_deg": 0.0}, "audio": {}}
-    pipeline._apply_variant_policy(subtle, 1, SUBTLE, "motion", False, {})
+    pipeline._apply_variant_policy(subtle, 1, 1, SUBTLE, "motion", False, {})
     assert subtle["video"]["rotate_deg"] == 0.0
 
 
@@ -238,3 +238,30 @@ def test_cli_dry_run_smoke(real_clip):
     )
     assert res.exit_code == 0, res.output
     assert "ffmpeg" in res.output
+
+
+def test_variant_policy_alternates_adjacent_tilt_and_spaces_same_parity():
+    from variant_maker.presets import MEDIUM
+    from variant_maker.sampler import TILT_BAND
+
+    tilts, rolls, bright = [], [], []
+    for i in range(1, 11):
+        params = {"video": {"keystone_a": 0.024, "rotate_deg": 0.8}}
+        pipeline._apply_variant_policy(params, 1, i, MEDIUM, None, False, {})
+        tilts.append(params["video"]["keystone_a"])
+        rolls.append(params["video"]["rotate_deg"])
+        bright.append(params["video"]["brightness"])
+    # Every adjacent pair is on opposite tilt sides. The roll flips on a slower
+    # two-copy cadence, so the pair two apart is the one that must differ.
+    for i in range(9):
+        assert tilts[i] * tilts[i + 1] < 0
+    for i in range(8):
+        assert rolls[i] * rolls[i + 2] < 0
+    # Four-apart copies (same tilt side) must also differ on exposure.
+    for i in range(6):
+        assert bright[i] * bright[i + 4] < 0
+    # No same-parity pair may repeat a side and magnitude.
+    for i in range(8):
+        assert abs(tilts[i] - tilts[i + 2]) >= 0.003
+    assert all(TILT_BAND[0] <= abs(t) <= TILT_BAND[1] for t in tilts)
+    assert all(0.6 <= abs(r) <= 1.2 for r in rolls)

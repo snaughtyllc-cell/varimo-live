@@ -115,8 +115,25 @@ _EXTRA_AXES_XOR = 0xF95
 _KEYSTONE_RNG_XOR = 0x71E7
 KEYSTONE_LO = 0.005
 KEYSTONE_HI = 0.040
+# Geometry is the only separator that moves bits on a talking head (2026-12-02
+# lever sweep: 4% tilt = 21 bits, 1.3 deg roll = 21; crop shift 6-8, rebuild,
+# hue, sat, grain and speed 4 each). A twin pair (copy01/copy05, 13 bits) drew
+# tilt -2.2/-3.0 and roll -0.1/-0.04: same signs, same magnitudes. The draw now
+# flips tilt every copy and roll every two, so no pair two apart shares both
+# sides. That pair measured 19-21; the tilt rung keeps four-apart pairs (which
+# do share a tilt sign) at 0.7% minimum, measured 18-21.
 _ROTATE_SAFE_MOTION = (0.7, 1.3)
-_ROTATE_SAFE_HEAD = (0.35, 0.8)
+# Talking-head roll used to be 0.35-0.8. Gemini passed 1.3 as a rigid roll
+# (face crisp, all corners clean once overscan covered it), so the head band
+# widens to the motion band. Adjacent copies still sit >= 1.2 deg apart.
+_ROTATE_SAFE_HEAD = (0.6, 1.2)
+# Owning band for the tilt rung. Gemini passed 2% as a camera tilt and called
+# 3.6% a face warp, so the base tilt stays at 1.6% and only the ladder raises it.
+# Roll walks DOWN the band as tilt walks UP, so a pair far apart differs on both.
+TILT_BAND = (0.016, 0.040)
+ROLL_BAND = (0.6, 1.2)
+# Exposure parity step. 2% measured 9 bits on its own; the policy applies 1.5%.
+BRIGHT_PARITY = 0.02
 
 
 def apply_rotate_safe(deg: float, shot: str | None, *, allow_zero: bool = False) -> float:
@@ -128,6 +145,59 @@ def apply_rotate_safe(deg: float, shot: str | None, *, allow_zero: bool = False)
     sign = -1.0 if value < 0 else 1.0
     mag = min(hi, max(abs(value), lo))
     return sign * mag
+
+
+def alternate_sign(value: float, index: int, *, allow_zero: bool = False) -> float:
+    """Force the sign to alternate with the copy index (odd positive, even negative).
+
+    Draw order and magnitude stay the seed's; only the side is overridden. This is
+    the cheap half of the geometry separator: every adjacent pair is opposite.
+    """
+    if allow_zero and abs(float(value)) < 1e-12:
+        return 0.0
+    mag = abs(float(value))
+    return mag if index % 2 else -mag
+
+
+def roll_sign(value: float, index: int, *, allow_zero: bool = False) -> float:
+    """Flip the roll every two copies (tilt flips every copy).
+
+    Two axes flipping at the same cadence leave every same-parity pair identical
+    on both sides at once, and the tilt band is too narrow to space five copies.
+    Offsetting the cadence means a two-apart pair always has an opposite roll.
+    """
+    if allow_zero and abs(float(value)) < 1e-12:
+        return 0.0
+    mag = abs(float(value))
+    return mag if ((index + 1) // 2) % 2 else -mag
+
+
+def spaced_magnitude(
+    mag: float, index: int, *, lo: float, hi: float, slots: int = 5,
+) -> float:
+    """Put each copy on its own rung of the band, so no same-sign pair can twin.
+
+    Tilt flips every copy, so only copies two or four apart share a sign and can
+    collide. Each gets its own rung with a bounded jitter, so those pairs sit at
+    least 0.8 of a step apart (0.36% on this band, 0.7% at four apart). The
+    seed's drawn magnitude only breaks ties inside the rung.
+    """
+    if slots <= 1:
+        return round(min(hi, max(lo, abs(float(mag)))), 4)
+    slot = max(0, index - 1) // 2
+    step = (hi - lo) / (slots - 1)
+    return round(min(hi, lo + step * slot), 4)
+
+
+def spaced_down(
+    mag: float, index: int, *, lo: float, hi: float, slots: int = 4,
+) -> float:
+    """Walk a magnitude DOWN the band as the tilt walks up. Mirror of ``spaced_magnitude``."""
+    if slots <= 1:
+        return round(min(hi, max(lo, abs(float(mag)))), 4)
+    slot = max(0, index - 1) // 2
+    step = (hi - lo) / (slots - 1)
+    return round(max(lo, hi - step * slot), 4)
 
 
 def derive_seed(master_seed: int, index: int) -> int:

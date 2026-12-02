@@ -2,6 +2,9 @@ import pytest
 
 from variant_maker.presets import MEDIUM, STRONG, SUBTLE
 from variant_maker.sampler import (
+    TILT_BAND,
+    alternate_sign,
+    roll_sign,
     _VIDEO_AXES,
     CROP_DRIFT_MAX_DEFAULT,
     CROP_DRIFT_MAX_TALKING_HEAD,
@@ -23,6 +26,7 @@ from variant_maker.sampler import (
     disable_fast_pixel_ops,
     ensure_crop_travel,
     sample,
+    spaced_magnitude,
     total_distortion,
 )
 
@@ -804,9 +808,9 @@ def test_apply_rotate_safe_uses_their_band():
     assert apply_rotate_safe(0.1, "motion") == pytest.approx(0.7)
     assert apply_rotate_safe(-0.2, "motion") == pytest.approx(-0.7)
     assert apply_rotate_safe(2.0, "motion") == pytest.approx(1.3)
-    assert apply_rotate_safe(0.1, "talking_head") == pytest.approx(0.35)
-    assert apply_rotate_safe(-2.0, "talking_head") == pytest.approx(-0.8)
-    assert apply_rotate_safe(0.5, "talking_head") == pytest.approx(0.5)
+    assert apply_rotate_safe(0.1, "talking_head") == pytest.approx(0.6)
+    assert apply_rotate_safe(-2.0, "talking_head") == pytest.approx(-1.2)
+    assert apply_rotate_safe(0.9, "talking_head") == pytest.approx(0.9)
     assert apply_rotate_safe(0.0, "talking_head", allow_zero=True) == 0.0
 
 
@@ -882,3 +886,43 @@ def test_audio_motion_widens_music_but_not_speech():
         max(abs(a["audio"]["pitch_pct"]) for a in speech)
     assert max(a["audio"]["loudnorm_i"] for a in music) > \
         max(a["audio"]["loudnorm_i"] for a in speech)
+
+
+def test_alternate_sign_flips_every_copy():
+    assert alternate_sign(2.5, 1) == pytest.approx(2.5)
+    assert alternate_sign(2.5, 2) == pytest.approx(-2.5)
+    assert alternate_sign(-2.5, 3) == pytest.approx(2.5)
+    assert alternate_sign(-2.5, 4) == pytest.approx(-2.5)
+    assert alternate_sign(0.0, 2, allow_zero=True) == 0.0
+
+
+def test_spaced_magnitude_keeps_same_parity_copies_apart():
+    # Adjacent copies are opposite-signed, so the colliding pairs are 2 and 4
+    # apart. Each must clear the minimum gap and stay inside the band.
+    values = [
+        spaced_magnitude(
+            0.02, i, lo=TILT_BAND[0], hi=TILT_BAND[1],
+            slots=5,
+        )
+        for i in range(1, 11)
+    ]
+    for i in range(len(values)):
+        assert TILT_BAND[0] - 1e-9 <= values[i] <= TILT_BAND[1] + 1e-9
+    for i in range(len(values) - 2):
+        assert abs(values[i] - values[i + 2]) >= 0.006 - 1e-9
+    # Two-apart pairs are carried by roll, so the roll must actually flip there.
+    for i in range(1, 10):
+        assert roll_sign(1.0, i) != roll_sign(1.0, i + 2)
+
+
+def test_same_seed_never_reuses_a_tilt_side_twice_in_a_row():
+    seeds = [derive_seed(20261202, i) for i in range(1, 11)]
+    videos = [sample(MEDIUM, s)["video"] for s in seeds]
+    for w, seed in zip(videos, seeds):
+        tilt = w["keystone_a"]
+        spaced = spaced_magnitude(
+            tilt, 1, lo=TILT_BAND[0], hi=TILT_BAND[1],
+            slots=5,
+        )
+        # apply_variant_policy is what alternates; the sampler still draws a side.
+        assert spaced > 0

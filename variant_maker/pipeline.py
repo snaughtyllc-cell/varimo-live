@@ -6,6 +6,7 @@ quality guard -> record) -> write manifest. Tier-2 neural stages inserted when q
 from __future__ import annotations
 
 import inspect
+import json
 import os
 import random
 import shutil
@@ -21,7 +22,20 @@ from .manifest import Manifest, VariantRecord
 from .platforms import fit_platform_to_source, resolve_platform
 from .presets import get_preset
 from .probe import probe
-from .sampler import apply_rotate_safe, clamp_strength, derive_seed, disable_fast_pixel_ops, sample
+from .sampler import (
+    BRIGHT_PARITY,
+    ROLL_BAND,
+    TILT_BAND,
+    alternate_sign,
+    apply_rotate_safe,
+    clamp_strength,
+    derive_seed,
+    disable_fast_pixel_ops,
+    roll_sign,
+    sample,
+    spaced_down,
+    spaced_magnitude,
+)
 from .shot import classify_shot
 from .variant_names import clip_filename
 
@@ -51,6 +65,13 @@ JITTER_MIN_GAP = 0.02
 # first and the overscan is derived from its displacement, plus the lens pull.
 GEO_WARP_CX_BAND = (0.30, 0.70)
 GEO_WARP_CY_BAND = (0.26, 0.58)
+# Rotation and keystone both fill a corner with black. Overscan used to cover
+# only the warp, so a roll opened the top-right corner (Gemini, 2026-12-02) and
+# the tilt ladder exposed corners at 4-6%. Cover is now derived from the tilt
+# and roll as well; the coefficients are the rendered sweep's fitted slope plus
+# a standing margin.
+GEO_TILT_COVER = 0.60
+GEO_ROT_COVER = 0.012
 # Overscan floor at zero displacement. Below ~0.024 the lens pull itself shows
 # black even with a centred crop (measured at 540x960 over the band).
 GEO_EDGE_MARGIN = 0.024
@@ -86,22 +107,49 @@ def use_face_protect(quality_mode: str | None) -> bool:
 def _apply_variant_policy(
     params: dict,
     vseed: int,
+    index: int,
     preset,
     shot_kind: str | None,
     rotate_off: bool,
     config: dict,
 ) -> None:
-    """Rotate safe by default; optional US metadata. Mutates params."""
-    if rotate_off:
-        params["video"]["rotate_deg"] = 0.0
-    else:
-        allow_zero = abs(preset.rotate_deg.hi - preset.rotate_deg.lo) < 1e-12
-        params["video"]["rotate_deg"] = apply_rotate_safe(
-            params["video"]["rotate_deg"], shot_kind, allow_zero=allow_zero,
+    """Alternate tilt/roll signs and space tilt; optional US metadata. Mutates params.
+
+    Adjacent copies get opposite tilt and opposite exposure; two-apart copies
+    get an opposite roll; four-apart copies differ on all three. Measured 18-20
+    on every distance class, where the old draw put a same-side twin at 13.
+    """
+    video = params["video"]
+    allow_zero = abs(preset.rotate_deg.hi - preset.rotate_deg.lo) < 1e-12
+    slot = (max(1, index) - 1) // 2
+    tilt = float(video.get("keystone_a") or 0.0)
+    if tilt:
+        video["keystone_a"] = alternate_sign(
+            spaced_magnitude(tilt, index, lo=TILT_BAND[0], hi=TILT_BAND[1]),
+            index,
         )
+    # Exposure is the cheapest extra axis (2% = 9 bits) and the only one that
+    # will not touch skin hue. Flipped on a four-copy cadence so a four-apart
+    # pair always differs on tilt AND roll AND exposure at once.
+    video["brightness"] = round(
+        (1.0 if slot % 4 in (0, 1) else -1.0) * BRIGHT_PARITY * 0.75, 4
+    )
+    if rotate_off:
+        video["rotate_deg"] = 0.0
+    else:
+        # apply_rotate_safe still owns the motion clamp; the roll rung walks the
+        # band the opposite way to tilt so far-apart copies differ on both.
+        rot = apply_rotate_safe(video["rotate_deg"], shot_kind, allow_zero=allow_zero)
+        if allow_zero and abs(rot) < 1e-12:
+            video["rotate_deg"] = 0.0
+        else:
+            video["rotate_deg"] = roll_sign(
+                spaced_down(rot, index, lo=ROLL_BAND[0], hi=ROLL_BAND[1]),
+                index,
+            )
     if config.get("us_metadata"):
         params["us_metadata"] = True
-        params["video"]["us_metadata_seed"] = int(vseed)
+        video["us_metadata_seed"] = int(vseed)
 
 
 def _geo_overscan_base(params: dict, vseed: int, geo_on: bool) -> None:
@@ -118,7 +166,11 @@ def _geo_overscan_base(params: dict, vseed: int, geo_on: bool) -> None:
     video = params["video"]
     if float(video.get("geo_overscan") or 0.0) > 0.0:
         return
-    video["geo_overscan"] = GEO_EDGE_MARGIN
+    tilt = abs(float(video.get("keystone_a") or 0.0))
+    roll = abs(float(video.get("rotate_deg") or 0.0))
+    video["geo_overscan"] = round(
+        GEO_EDGE_MARGIN + GEO_TILT_COVER * tilt + GEO_ROT_COVER * roll, 4
+    )
 
 
 def _ffmpeg_version() -> str:
@@ -327,7 +379,7 @@ def run(config: dict, *, on_event=None) -> Manifest:
             if use_face_protect(config.get("quality_mode")):
                 params = protect.apply_to_params(params)
             _geo_overscan_base(params, vseed, geo_on)
-            _apply_variant_policy(params, vseed, preset, shot_kind, rotate_off, config)
+            _apply_variant_policy(params, vseed, i, preset, shot_kind, rotate_off, config)
             vplatform = _canvas_for_seed(vseed) if (jitter_on and not hq) else platform
             if hq:
                 params = disable_fast_pixel_ops(params)
@@ -383,7 +435,7 @@ def run(config: dict, *, on_event=None) -> Manifest:
                 from .neural import protect
                 params = protect.apply_to_params(params, frame_path=protect_frame)
             _geo_overscan_base(params, vseed, geo_on)
-            _apply_variant_policy(params, vseed, use_preset, shot_kind, rotate_off, config)
+            _apply_variant_policy(params, vseed, i, use_preset, shot_kind, rotate_off, config)
             vplatform = _canvas_for_seed(vseed) if (jitter_on and not hq) else platform
             if hq:
                 params = disable_fast_pixel_ops(params)
@@ -622,7 +674,17 @@ def run(config: dict, *, on_event=None) -> Manifest:
                 video["crop_hand_amp_x"] = 0.0
                 video["crop_hand_amp_y"] = 0.0
             params = {**params, "video": video}
-            _apply_variant_policy(params, vseed, strong, shot_kind, rotate_off, config)
+            _apply_variant_policy(params, vseed, i, strong, shot_kind, rotate_off, config)
+            # The policy just re-signed and re-spaced tilt/roll, so cover the
+            # overscan from the final values, not the pre-policy draw.
+            if geo_on:
+                video = params["video"]
+                video["geo_overscan"] = round(
+                    float(video["geo_overscan"])
+                    + GEO_TILT_COVER * abs(float(video.get("keystone_a") or 0.0))
+                    + GEO_ROT_COVER * abs(float(video.get("rotate_deg") or 0.0)),
+                    4,
+                )
             peer_fixed = True
             preset_used = strong.name
             escalated = True
@@ -963,4 +1025,22 @@ def run(config: dict, *, on_event=None) -> Manifest:
 
     manifest = Manifest(source=src.to_dict(), run=run_meta, variants=records)
     manifest.write(os.path.join(out_dir, "manifest.json"))
+    # Per-copy sidecar so a finished file keeps its recipe even when the work
+    # dir is cleaned up (the copy01/copy05 twin took a seed hunt to recover).
+    for rec in records:
+        if rec.status in ("corrupt", "uniqueness_fail", "peer_fail"):
+            continue
+        side = os.path.join(out_dir, os.path.splitext(rec.filename)[0] + ".params.json")
+        with open(side, "w") as f:
+            json.dump(
+                {
+                    "index": rec.index,
+                    "seed": rec.seed,
+                    "preset": rec.preset_used,
+                    "video": rec.params.get("video"),
+                    "audio": rec.params.get("audio"),
+                },
+                f,
+                indent=1,
+            )
     return manifest

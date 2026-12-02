@@ -23,6 +23,7 @@ from .platforms import fit_platform_to_source, resolve_platform
 from .presets import get_preset
 from .probe import probe
 from .sampler import (
+    BRIGHT_LEVELS,
     BRIGHT_PARITY,
     ROLL_BAND,
     TILT_BAND,
@@ -130,12 +131,16 @@ def _apply_variant_policy(
             spaced_magnitude(tilt, index, lo=TILT_BAND[0], hi=TILT_BAND[1]),
             index,
         )
-    # Exposure is the cheapest extra axis (2% = 9 bits) and the only one that
-    # will not touch skin hue. It flips with the tilt on every copy: an adjacent
-    # pair then differs on two axes, which measured 22-26 on the real pack. When
-    # it flipped only every four, adjacent pairs leaned on tilt alone and scored
-    # 16-18.
-    video["brightness"] = round(parity * BRIGHT_PARITY * 0.75, 4)
+    # Exposure is the cheapest extra axis (1.5% = 9 bits) and the only one that
+    # will not touch skin hue. It rides the TWO-apart cadence, not the tilt one.
+    # Flipping it with tilt left copies two apart identical on exposure *and*
+    # 0.5% apart on tilt, and the A/B on 2026-12-02 measured those pairs at
+    # 13-14. On this cadence every same-side pair differs on exposure, while
+    # adjacent pairs keep their 3.2%+ tilt gap.
+    # Three exposure levels on a three-slot cycle, so two-apart pairs differ by
+    # at least one level and four-apart pairs differ by two. Two levels put
+    # four-apart copies back on the same exposure with only 1.0% of tilt.
+    video["brightness"] = round(BRIGHT_LEVELS[slot % 3] * BRIGHT_PARITY * 0.75, 4)
     if rotate_off:
         video["rotate_deg"] = 0.0
     else:
@@ -1029,8 +1034,10 @@ def run(config: dict, *, on_event=None) -> Manifest:
     manifest.write(os.path.join(out_dir, "manifest.json"))
     # Per-copy sidecar so a finished file keeps its recipe even when the work
     # dir is cleaned up (the copy01/copy05 twin took a seed hunt to recover).
+    # A peer_fail keeps its file on disk, so it needs the recipe most of all;
+    # only a corrupt render has nothing worth recording.
     for rec in records:
-        if rec.status in ("corrupt", "uniqueness_fail", "peer_fail"):
+        if rec.status == "corrupt":
             continue
         side = os.path.join(out_dir, os.path.splitext(rec.filename)[0] + ".params.json")
         with open(side, "w") as f:

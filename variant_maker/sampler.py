@@ -134,6 +134,10 @@ TILT_BAND = (0.016, 0.036)
 ROLL_BAND = (0.6, 1.2)
 # Exposure parity step. 2% measured 9 bits on its own; the policy applies 1.5%.
 BRIGHT_PARITY = 0.02
+# Exposure cycles through three levels (the two-apart cadence), so no two- or
+# four-apart pair shares the same level. Three levels keep a 3% spread across
+# the pack, which is inside the 2.5% preset band once centred.
+BRIGHT_LEVELS = (-1.0, 1.0, 0.0)
 
 
 def apply_rotate_safe(deg: float, shot: str | None, *, allow_zero: bool = False) -> float:
@@ -186,6 +190,9 @@ def spaced_magnitude(
         return round(min(hi, max(lo, abs(float(mag)))), 4)
     slot = max(0, index - 1) // 2
     step = (hi - lo) / (slots - 1)
+    # Even rungs. Five rungs cannot all sit 1.1% apart inside 2.8%, so a
+    # two-apart pair leans on exposure for the bulk of its gap and tilt for the
+    # step (0.7%). Four-apart pairs get two steps, 1.4%.
     return round(min(hi, lo + step * slot), 4)
 
 

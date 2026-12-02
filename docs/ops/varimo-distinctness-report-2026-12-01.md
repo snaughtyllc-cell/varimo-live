@@ -153,3 +153,49 @@ Both reviewers are now run on 12 frames per rung, original beside copy, across t
 **Cause.** `geo_overscan` was drawn only inside `_try_peer_strong`. A copy that passed the peer gate on its first attempt carried none, so its crop ran off the picture and the encode left a 1px black line. Nine percent happened to survive because its crop pulls in far enough; 12% did not.
 
 **Fix** (`baab9b3`): every copy now gets `GEO_EDGE_MARGIN` (0.024) when the geometry separator is active; the retry still overrides it with its own fitted value. Re-measured after: edge luma tracks its interior to within 1–3 on every frame, 9% and 12% alike, and SSIM distinctness is unchanged (0.396 vs 0.398 — the overscan is a resample, not a blur). Re-scrubbed 12% both reviewers pass it.
+
+## The twin pair, and what actually separates a talking head
+`copy01`/`copy05` in the test pack scored **13 bits** — below the 15 hard floor. Their draws: tilt −2.2% / −3.0%, roll −0.1° / −0.04°, crop 0.940 / 0.958. Same side, same magnitude, no rotation. Nothing in the draw knew another copy existed.
+
+A controlled sweep moved one axis at a time from one calm base copy and scored each at the seven gate positions:
+
+| change | weakest-position bits |
+|---|---|
+| tilt 4% | 21 |
+| roll ±1.3° | 21 |
+| ±2% tilt, opposite directions | 22 |
+| warp 0.035, far anchor | 16 |
+| crop window 0.44 → 0.20 / 0.80 | 6 / 8 |
+| brightness 4% | 9 |
+| rebuild 30%, hue 6°, sat +10%, grain 16, speed 0.94 | 4 each |
+
+Encode noise alone is 4 bits. Hue, saturation, grain, speed and the rebuild round-trip are decoration at pack distance; **tilt and roll are the separators**.
+
+Two more measured facts drove the rule:
+- Alternating tilt alone fails its own second-copy pair: two copies apart share a side, and a 0.6% gap scored **12**.
+- Gemini, on labelled panels, passed ±2% tilt and ±1.3° roll as a normal camera angle with the face rigid and skin identical, and called 3.6% tilt a face warp. It also exposed that overscan covered warp only — every rolled panel had a black corner until cover was derived from tilt and roll.
+
+**Fix (`3a1cc91`):** tilt flips every copy, roll every two, exposure every four; magnitudes walk the band in opposite directions so no near pair shares two axes. Overscan is now `margin + 0.60×|tilt| + 0.012×|roll|`, and every copy writes a `<name>.params.json` sidecar so a collision never needs a seed hunt again.
+
+Rebuilt pack, same source, all distance classes: adjacent **19**, two apart **20**, four apart **19**, eight apart **18**. The old draw's 13 is gone.
+
+## Correction, 2026-12-02 — the first "rebuilt" numbers did not hold
+
+Two faults were found after this section was written, and the pack above had to be redone.
+
+First, the test harness passed `count=1` per copy so every copy rendered at index 1 and the whole tilt ladder collapsed to one value. Second, and independent of the harness, exposure was flipping on the **tilt** cadence. Copies two apart then shared both a tilt side and an exposure level, leaving about 0.5% of tilt as the only difference. Production does pass the real count, so the harness fault was test-only; the exposure fault was real and shipped nowhere yet.
+
+A controlled A/B on one source and one seed set, same 7-position gate, differing only by code:
+
+| | old draw | fixed draw |
+|---|---|---|
+| median pair | 21 | **22** |
+| worst pair | 15 | 15 |
+| pairs under 18 | 5 | **3** |
+| copies shipping at floor 18 | 3/10 | **7/10** |
+
+The fix (`24af9cc`) puts exposure on the two-apart cadence as three levels (`-1, +1, 0` on a three-slot cycle), so every two- and four-apart pair differs on it. Adjacent separation stays on tilt (1.6–3.6%, opposite sides). Roll was measured to add nothing on top of tilt and stays at `rotate: never`.
+
+The peer floor stays at **18**, not TikFusion's 15: the fixed draw clears 18 on 42 of 45 pairs. At 15 both draws ship 10/10, so 15 hides the difference; at 18 the fixed draw doubles the shipping rate.
+
+Still open: 3 of 45 pairs sit at 15–17. Those are all same-side pairs at the top of the tilt band.

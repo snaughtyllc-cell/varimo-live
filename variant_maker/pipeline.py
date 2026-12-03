@@ -35,6 +35,7 @@ from .sampler import (
     roll_sign,
     sample,
     spaced_down,
+    separate_from_same_side,
     spaced_magnitude,
 )
 from .shot import classify_shot
@@ -127,8 +128,12 @@ def _apply_variant_policy(
     parity = 1.0 if index % 2 else -1.0
     tilt = float(video.get("keystone_a") or 0.0)
     if tilt:
+        # Keep the drawn magnitude and only nudge it when a same-side pair is too
+        # close. Snapping all ten copies onto five fixed rungs threw away the
+        # draw's entropy: a bake-off on 2026-12-02 put the rung pack at 6/10
+        # shipping against 10/10 for the plain draw.
         video["keystone_a"] = alternate_sign(
-            spaced_magnitude(tilt, index, lo=TILT_BAND[0], hi=TILT_BAND[1]),
+            separate_from_same_side(tilt, index, lo=TILT_BAND[0], hi=TILT_BAND[1]),
             index,
         )
     # Exposure is the cheapest extra axis (1.5% = 9 bits) and the only one that

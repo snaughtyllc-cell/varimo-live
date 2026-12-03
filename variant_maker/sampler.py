@@ -130,7 +130,7 @@ _ROTATE_SAFE_HEAD = (0.6, 1.2)
 # Owning band for the tilt rung. Gemini passed 4% but called 3.2 the safe ceiling
 # ("beyond that the forehead/chin risks widening"), so the top sits at 3.6 and
 # only a retry ladder goes higher. Roll walks DOWN the band as tilt walks UP.
-TILT_BAND = (0.016, 0.036)
+TILT_BAND = (0.005, 0.040)
 ROLL_BAND = (0.6, 1.2)
 # Exposure parity step. 2% measured 9 bits on its own; the policy applies 1.5%.
 BRIGHT_PARITY = 0.02
@@ -194,6 +194,35 @@ def spaced_magnitude(
     # two-apart pair leans on exposure for the bulk of its gap and tilt for the
     # step (0.7%). Four-apart pairs get two steps, 1.4%.
     return round(min(hi, lo + step * slot), 4)
+
+
+def separate_from_same_side(
+    mag: float, index: int, *, lo: float, hi: float, min_gap: float = 0.011,
+) -> float:
+    """Keep the drawn tilt magnitude; only push it if a same-side pair is too close.
+
+    Tilt flips every copy, so the copies that can collide are two apart (they
+    share a side and their pair is fixed by the slot order). Snapping every copy
+    onto fixed rungs guarantees spacing but flattens the draw; this walks the
+    two-apart chain and moves only the copies that would land within
+    ``min_gap`` of the previous same-side copy. The original random draw is
+    preserved wherever it already clears.
+    """
+    mag = abs(float(mag))
+    slot = max(0, index - 1) // 2
+    if slot == 0:
+        _LAST_TILT.clear()  # a fresh run starts at slot 0; drop the last run's chain
+    target = mag
+    prev = _LAST_TILT.get(slot - 1) if slot else None
+    if prev is not None and abs(target - prev) < min_gap:
+        # Walk away from the neighbour, in the direction with more room left.
+        target = prev + min_gap if (hi - prev) >= (prev - lo) else prev - min_gap
+    target = min(hi, max(lo, target))
+    _LAST_TILT[slot] = target
+    return round(target, 4)
+
+
+_LAST_TILT: dict[int, float] = {}
 
 
 def spaced_down(

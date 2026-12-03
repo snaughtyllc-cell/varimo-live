@@ -204,3 +204,24 @@ The exposure part (`24af9cc`) still stands: it runs a three-level cycle on the t
 The peer floor stays at **18**, not TikFusion's 15: the final pack clears 18 on all 45 pairs. At 15 every design ships 10/10, so 15 hides the difference between them.
 
 Final: **worst 18, median 22, zero pairs under 18, 10/10 ship** on the same seeds that put the old draw at 10/10 with a 20 worst.
+
+### Three-source confirmation, 2026-12-03
+
+Two more sources from the untouched library (C276 4.3 s, C229 5.9 s, both 720x1280), same seeds per pair, new code against the pre-branch backup.
+
+| source | version | worst | median | under 18 | ship |
+|---|---|---|---|---|---|
+| 1 | old | 20 | 24 | 0 | 10/10 |
+| 1 | new | 18 | 22 | 0 | 10/10 |
+| 2 | old | 21 | 27 | 0 | 10/10 |
+| 2 | new | 19 | 25 | 0 | 10/10 |
+| 3 | old | **10** | 22 | **7** | **2/10** |
+| 3 | new | **18** | 23 | **0** | **10/10** |
+
+New code never fell below 18 on any of the three. The old draw is fine on two sources and collapses on the third, which is the case the work exists for: 2 copies out of 10 at a 10-bit floor.
+
+Source 2 favours the old draw on median (27 vs 25) and worst (21 vs 19). That trade is the design: a guaranteed same-side gap costs a little average distance.
+
+**Visual gate on the widest tilt.** The 3.56% copy from source 1 and the 3.23% copy, two frames each, against the source. Gemini: PASS, face rigid, skin identical, no corners. Opus: PASS, notes the copies are cropped 1.2-1.3x so the source's own edge sliver is removed, and calls the worst frame merely softer. Opus correctly flagged that speed factors make frame-for-frame timing approximate, so a numeric check was run instead of trusting the eye.
+
+**Numeric corner check.** Outermost 4-pixel column against the 8-pixel-inset column, ten copies: edge sits 0.5-1.8 luma from its neighbour. The source's own edge drops 15.6 against its interior. No black frame is being introduced.

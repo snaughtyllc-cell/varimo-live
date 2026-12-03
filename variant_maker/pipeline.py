@@ -37,6 +37,7 @@ from .sampler import (
     spaced_down,
     separate_from_same_side,
     spaced_magnitude,
+    pack_x_slots,
 )
 from .shot import classify_shot
 from .variant_names import clip_filename
@@ -371,6 +372,10 @@ def run(config: dict, *, on_event=None) -> Manifest:
         "copyid": copyid_mode,
     }
 
+    # One x slot per copy for the whole pack, so the ten windows fan out instead
+    # of crossing (the per-copy draw cannot see the other nine).
+    x_slots = pack_x_slots(master_seed, count)
+
     def _prep(i: int):
         vseed = derive_seed(master_seed, i)
         fname = _name(vseed)
@@ -387,6 +392,7 @@ def run(config: dict, *, on_event=None) -> Manifest:
                 shot=shot_kind, width=src.width, height=src.height,
                 audio_uniqueness=audio_uniqueness, motion_off=motion_off,
                 audio_motion=audio_sig["audio_motion"], fps=getattr(src, "fps", None),
+                x_slot=x_slots.get(i), x_rank_of=count,
             )
             if use_face_protect(config.get("quality_mode")):
                 params = protect.apply_to_params(params)
@@ -442,6 +448,7 @@ def run(config: dict, *, on_event=None) -> Manifest:
                 width=src.width, height=src.height,
                 audio_uniqueness=audio_uniqueness, motion_off=motion_off,
                 audio_motion=audio_sig["audio_motion"], fps=getattr(src, "fps", None),
+                x_slot=x_slots.get(i), x_rank_of=count,
             )
             if protect_frame is not None:
                 from .neural import protect
@@ -647,6 +654,7 @@ def run(config: dict, *, on_event=None) -> Manifest:
                 shot=shot_kind, width=src.width, height=src.height,
                 audio_uniqueness=audio_uniqueness, motion_off=motion_off,
                 audio_motion=audio_sig["audio_motion"], fps=getattr(src, "fps", None),
+                x_slot=x_slots.get(i), x_rank_of=count,
             )
             video = dict(params.get("video") or {})
             # A twin copy is fixed geometrically, not by another push-in: keep the

@@ -98,6 +98,17 @@ CROP_HAND_AMP_X_TALKING = (0.020, 0.060)
 CROP_HAND_AMP_Y_TALKING = (0.005, 0.016)
 CROP_HAND_AMP_X_DEFAULT = (0.028, 0.070)
 CROP_HAND_AMP_Y_DEFAULT = (0.010, 0.028)
+# Pack-level x spread. The draw above picks each copy's start and direction
+# independently, so the ten windows cross: measured on a real pack, 18 of 45
+# copy pairs came within 0.01 of each other in x at one of the gate's sample
+# instants. That collision is inside the pack, so it cannot be drawn per copy.
+# `pack_x_slots` instead lays the starts on even rank slots and pans every copy
+# the same way, and the handheld is capped to a third of the slot gap so it
+# cannot close the gap it was given. The cap is a separate pack-level choice and
+# leaves y alone.
+PACK_SLOT_GAP = 0.030
+PACK_PAN_TRAVEL = 0.050
+PACK_HAND_AMP_X = (0.003, 0.008)
 CROP_HAND_P1 = (1.5, 3.6)
 _CROP_DRIFT_RNG_XOR = 0xC0DE5
 
@@ -306,6 +317,28 @@ def clamp_crop_drift(start: float, end: float, lo: float, hi: float, max_delta: 
     return min(max(end, lower), upper)
 
 
+def _pack_slot_gap(total: int, lo: float = CROP_OFFSET_LO, hi: float = CROP_OFFSET_HI,
+                    travel: float = PACK_PAN_TRAVEL, want: float = PACK_SLOT_GAP) -> float:
+    """Widest slot gap that still fits `total` windows plus their pan in the band."""
+    if total < 2:
+        return 0.0
+    room = (hi - lo) - min(travel, (hi - lo) / 4)
+    return min(want, max(0.0, room) / (total - 1))
+
+
+def pack_x_slots(master_seed: int, count: int) -> dict[int, int]:
+    """Copy index (1-based) -> x slot rank, shuffled by the pack seed.
+
+    The slot a copy gets must be the same on a retry and on every machine, so it
+    is derived from the master seed rather than drawn from the copy's own stream.
+    A permutation also keeps the mix of tilts and crops from lining up with the
+    left-to-right order.
+    """
+    order = list(range(count))
+    random.Random(int(master_seed) ^ 0xB17E5EED).shuffle(order)
+    return {i + 1: rank for i, rank in enumerate(order)}
+
+
 def ensure_crop_travel(
     start: float,
     end: float,
@@ -440,6 +473,8 @@ def sample(
     motion_off: bool = False,
     audio_motion: int | None = None,
     fps: float | None = None,
+    x_slot: int | None = None,
+    x_rank_of: int | None = None,
 ) -> dict:
     """Draw budgeted, zero-mean params for one variant.
 
@@ -576,6 +611,20 @@ def sample(
         if inner_lo <= inner_hi:
             raw["crop_y_frac"] = min(max(raw["crop_y_frac"], inner_lo), inner_hi)
             raw["crop_y_end_frac"] = min(max(raw["crop_y_end_frac"], inner_lo), inner_hi)
+    if x_slot is not None:
+        # A caller that owns the whole pack hands each copy a slot instead of
+        # letting this copy's own draw choose where it sits (see pack_x_slots).
+        total = int(x_rank_of or 0)
+        gap = _pack_slot_gap(total)
+        travel = min(PACK_PAN_TRAVEL, max(0.02, (CROP_OFFSET_HI - CROP_OFFSET_LO) / 4))
+        span = gap * max(0, total - 1)
+        # Centre the run of slots so every pan still fits inside the band.
+        base = CROP_OFFSET_LO + (CROP_OFFSET_HI - CROP_OFFSET_LO - span - travel) / 2
+        start = min(CROP_OFFSET_HI, base + gap * int(x_slot))
+        raw["crop_x_frac"] = start
+        raw["crop_x_end_frac"] = min(CROP_OFFSET_HI, start + travel)
+        amp = float(raw["crop_hand_amp_x"])
+        raw["crop_hand_amp_x"] = min(PACK_HAND_AMP_X[1], max(PACK_HAND_AMP_X[0], amp * 0.16))
     if motion_off:
         # Static crop: filtergraph emits the plain crop string when end == start
         # and handheld amps are zero. Drawn after the RNG calls above on purpose.

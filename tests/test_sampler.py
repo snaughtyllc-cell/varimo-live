@@ -24,7 +24,12 @@ from variant_maker.sampler import (
     clamp_trims,
     derive_seed,
     disable_fast_pixel_ops,
+    PACK_HAND_AMP_X,
+    PACK_PAN_TRAVEL,
+    PACK_SLOT_GAP,
+    _pack_slot_gap,
     ensure_crop_travel,
+    pack_x_slots,
     sample,
     spaced_magnitude,
     total_distortion,
@@ -968,3 +973,39 @@ def test_same_side_separation_keeps_the_draw_and_only_moves_clashes():
     for a, b in zip(slot_vals, slot_vals[1:]):
         assert abs(a - b) >= 0.011 - 1e-9
     assert all(0.005 - 1e-9 <= v <= 0.040 + 1e-9 for v in vals)
+
+
+def test_pack_x_slots_is_a_permutation_and_stable():
+    a = pack_x_slots(4242, 10)
+    assert sorted(a) == list(range(1, 11))
+    assert sorted(a.values()) == list(range(10))
+    assert pack_x_slots(4242, 10) == a          # same seed, same slots
+    assert pack_x_slots(4243, 10) != a          # different pack, different order
+
+
+def test_slot_draws_start_order_from_the_slot_not_the_seed():
+    """Ten copies on slots must come out in slot order whatever their seeds do."""
+    slots = pack_x_slots(9001, 10)
+    starts = []
+    for i in range(1, 11):
+        v = sample(MEDIUM, 9001 + i, shot="talking_head", duration_s=24.9,
+                   x_slot=slots[i], x_rank_of=10)["video"]
+        starts.append((slots[i], v["crop_x_frac"]))
+    starts.sort()
+    assert starts[0][1] < starts[-1][1]
+    assert all(b[1] > a[1] for a, b in zip(starts, starts[1:]))
+
+
+def test_slot_gap_survives_the_handheld_amp():
+    """The handheld sine must not be able to close a slot gap."""
+    slots = pack_x_slots(31337, 10)
+    vs = [sample(MEDIUM, 31337 + i, shot="talking_head", duration_s=24.9,
+                 x_slot=slots[i], x_rank_of=10)["video"] for i in range(1, 11)]
+    xs = sorted(v["crop_x_frac"] for v in vs)
+    gap = _pack_slot_gap(10)
+    assert gap > PACK_HAND_AMP_X[1]        # the sine must not be able to close it
+    for a, b in zip(xs, xs[1:]):
+        assert b - a >= gap - 1e-9
+    for v in vs:
+        assert PACK_HAND_AMP_X[0] <= v["crop_hand_amp_x"] <= PACK_HAND_AMP_X[1]
+        assert v["crop_x_frac"] + PACK_PAN_TRAVEL <= CROP_OFFSET_HI + 1e-9

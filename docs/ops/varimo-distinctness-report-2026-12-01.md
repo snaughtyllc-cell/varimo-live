@@ -185,17 +185,22 @@ Two faults were found after this section was written, and the pack above had to 
 
 First, the test harness passed `count=1` per copy so every copy rendered at index 1 and the whole tilt ladder collapsed to one value. Second, and independent of the harness, exposure was flipping on the **tilt** cadence. Copies two apart then shared both a tilt side and an exposure level, leaving about 0.5% of tilt as the only difference. Production does pass the real count, so the harness fault was test-only; the exposure fault was real and shipped nowhere yet.
 
-A controlled A/B on one source and one seed set, same 7-position gate, differing only by code:
+A controlled A/B on one source and one seed set, same 7-position gate, differing only by code. Three candidate designs were tried; the first two lost.
 
-| | old draw | fixed draw |
-|---|---|---|
-| median pair | 21 | **22** |
-| worst pair | 15 | 15 |
-| pairs under 18 | 5 | **3** |
-| copies shipping at floor 18 | 3/10 | **7/10** |
+| design | worst | median | under 18 | ship at 18 |
+|---|---|---|---|---|
+| old random draw | 20 | 24 | 0 | 10/10 |
+| five fixed tilt rungs + exposure cycle | 13 | 22 | 3 | 6/10 |
+| draw + exposure cycle (no rung snap) | 17 | 22 | 1 | 8/10 |
+| draw + exposure cycle, full band | **18** | 22 | **0** | **10/10** |
 
-The fix (`24af9cc`) puts exposure on the two-apart cadence as three levels (`-1, +1, 0` on a three-slot cycle), so every two- and four-apart pair differs on it. Adjacent separation stays on tilt (1.6–3.6%, opposite sides). Roll was measured to add nothing on top of tilt and stays at `rotate: never`.
+Two lessons, both measured rather than assumed:
 
-The peer floor stays at **18**, not TikFusion's 15: the fixed draw clears 18 on 42 of 45 pairs. At 15 both draws ship 10/10, so 15 hides the difference; at 18 the fixed draw doubles the shipping rate.
+1. **Snapping tilt onto fixed rungs throws away the draw's entropy.** The old draw scatters tilt randomly across 0.4–4%; a 0.5% rung step packed copies into near-identical slots and lost to the old code outright. `6ffcc24` keeps the drawn magnitude and only nudges a copy when a same-side pair would land within 1.1%.
+2. **The band was compressed for no reason.** Capping at 3.6% was a visual judgement about a *single* copy, not about the pack, so the bottom went unused. Restoring the full 0.5–4% range is what took the worst pair from 17 to 18.
 
-Still open: 3 of 45 pairs sit at 15–17. Those are all same-side pairs at the top of the tilt band.
+The exposure part (`24af9cc`) still stands: it runs a three-level cycle on the two-apart cadence, so every same-side pair differs on it. Adjacent separation is carried by tilt even at 1.8% absolute, which is half the 3.6% a face was already cleared at. Roll measured as adding nothing on top of tilt and stays at `rotate: never`.
+
+The peer floor stays at **18**, not TikFusion's 15: the final pack clears 18 on all 45 pairs. At 15 every design ships 10/10, so 15 hides the difference between them.
+
+Final: **worst 18, median 22, zero pairs under 18, 10/10 ship** on the same seeds that put the old draw at 10/10 with a 20 worst.

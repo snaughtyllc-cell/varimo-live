@@ -954,3 +954,17 @@ def test_exposure_covers_every_same_side_pair():
     for gap in (2, 4):
         for i in range(len(values) - gap):
             assert abs(values[i] - values[i + gap]) > 1e-9, (gap, i, values)
+
+
+def test_same_side_separation_keeps_the_draw_and_only_moves_clashes():
+    """The drawn tilt survives; only a too-close same-side pair is pushed."""
+    from variant_maker.sampler import separate_from_same_side
+
+    far = [separate_from_same_side(0.012, i, lo=0.005, hi=0.040) for i in range(1, 3)]
+    assert far == [0.012, 0.012]
+
+    vals = [separate_from_same_side(0.02, i, lo=0.005, hi=0.040) for i in range(1, 11)]
+    slot_vals = [vals[i] for i in range(0, len(vals), 2)]
+    for a, b in zip(slot_vals, slot_vals[1:]):
+        assert abs(a - b) >= 0.011 - 1e-9
+    assert all(0.005 - 1e-9 <= v <= 0.040 + 1e-9 for v in vals)

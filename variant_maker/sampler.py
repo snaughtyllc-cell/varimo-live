@@ -106,8 +106,27 @@ CROP_HAND_AMP_Y_DEFAULT = (0.010, 0.028)
 # the same way, and the handheld is capped to a third of the slot gap so it
 # cannot close the gap it was given. The cap is a separate pack-level choice and
 # leaves y alone.
-PACK_SLOT_GAP = 0.030
-PACK_PAN_TRAVEL = 0.050
+PACK_SLOT_GAP = 0.080
+# The 0.35-0.65 draw band is only ~23 px of slack at 720; ten copies 2.5 px
+# apart measure ~0 bits on their own (see the x-offset sweep). The pack may use
+# a wider band than a single draw: at 0.92 keep the outer copy sits ~31 px off
+# centre (3% of width), which is still a normal handheld frame. The metric
+# responds to PIXELS not fractions, so every bit of band is worth having.
+PACK_BAND_LO = 0.02
+PACK_BAND_HI = 0.98
+# Zoom separates far harder than x does: a 3% crop_keep step measures 24-27
+# bits while a 2% x shift measures 0, because zoom moves both window edges by
+# many pixels. The draw spreads keep over ~0.06 with 0.001 gaps, so nearest
+# copies land on the same zoom. Slots fix that, and the zoom hill is shaped
+# against the x ranks (wide where the pixel offset is largest) so every rank
+# has the slack its offset needs. Band is the strong preset's own range.
+PACK_KEEP_LO = 0.88
+PACK_KEEP_HI = 0.98
+PACK_PITCH_PX = 6.0       # even pixel spacing between neighbouring ranks
+PACK_SLOT_PX_SHARE = 1.0  # pitch may use the whole slack before it shrinks
+PACK_PAN_PX = 5.0         # constant left-to-right pan, in pixels at any zoom
+PACK_HAND_MAX_PX = 0.7    # wander may eat at most 0.7 px of the 6 px pitch
+PACK_PAN_TRAVEL = 0.050   # kept for callers that still use the fraction
 PACK_HAND_AMP_X = (0.003, 0.008)
 CROP_HAND_P1 = (1.5, 3.6)
 _CROP_DRIFT_RNG_XOR = 0xC0DE5
@@ -317,7 +336,47 @@ def clamp_crop_drift(start: float, end: float, lo: float, hi: float, max_delta: 
     return min(max(end, lower), upper)
 
 
-def _pack_slot_gap(total: int, lo: float = CROP_OFFSET_LO, hi: float = CROP_OFFSET_HI,
+def _pack_keep_slot(rank: int, total: int) -> float:
+    """Zoom for one copy: a hill, widest at the ends.
+
+    x offsets are pixels, and a pixel offset needs slack = width*(1-keep). The
+    outer ranks sit furthest off centre, so they need the widest window; the
+    middle ranks sit nearest and can take the tightest. A hill alone leaves
+    mirror ranks on the same zoom, so each mirror pair straddles its rung: the
+    left copy takes the wider value, the right copy the tighter one. That also
+    guarantees neighbours differ, and the band is the strong preset's range.
+    """
+    if total < 2:
+        return PACK_KEEP_HI
+    mid = (total - 1) / 2
+    lo, hi = PACK_KEEP_LO, PACK_KEEP_HI
+    step = (hi - lo) / mid
+    k = hi - step * abs(rank - mid)
+    lean = step / 4
+    if abs(rank - mid) > 0.25:
+        k += lean if rank < mid else -lean
+    return min(hi, max(lo, k))
+
+
+def _pack_slot_pitch(total: int, width: float) -> float:
+    """Even pixel pitch between neighbouring ranks, shrunk to fit the frame."""
+    if total < 2:
+        return 0.0
+    return min(PACK_PITCH_PX, PACK_SLOT_PX_SHARE * width / (total - 1))
+
+
+def _pack_pan(total: int, width: float) -> float:
+    """Pan in pixels, capped to the pitch so a small pack still fits the band."""
+    return min(PACK_PAN_PX, _pack_slot_pitch(total, width))
+
+
+def _pack_offset(rank: int, total: int, width: float) -> float:
+    """Start offset in pixels, centred, with the pan running left to right."""
+    pitch = _pack_slot_pitch(total, width)
+    return (rank - (total - 1) / 2) * pitch - _pack_pan(total, width) / 2
+
+
+def _pack_slot_gap(total: int, lo: float = PACK_BAND_LO, hi: float = PACK_BAND_HI,
                     travel: float = PACK_PAN_TRAVEL, want: float = PACK_SLOT_GAP) -> float:
     """Widest slot gap that still fits `total` windows plus their pan in the band."""
     if total < 2:
@@ -615,16 +674,31 @@ def sample(
         # A caller that owns the whole pack hands each copy a slot instead of
         # letting this copy's own draw choose where it sits (see pack_x_slots).
         total = int(x_rank_of or 0)
-        gap = _pack_slot_gap(total)
-        travel = min(PACK_PAN_TRAVEL, max(0.02, (CROP_OFFSET_HI - CROP_OFFSET_LO) / 4))
-        span = gap * max(0, total - 1)
-        # Centre the run of slots so every pan still fits inside the band.
-        base = CROP_OFFSET_LO + (CROP_OFFSET_HI - CROP_OFFSET_LO - span - travel) / 2
-        start = min(CROP_OFFSET_HI, base + gap * int(x_slot))
-        raw["crop_x_frac"] = start
-        raw["crop_x_end_frac"] = min(CROP_OFFSET_HI, start + travel)
-        amp = float(raw["crop_hand_amp_x"])
-        raw["crop_hand_amp_x"] = min(PACK_HAND_AMP_X[1], max(PACK_HAND_AMP_X[0], amp * 0.16))
+        rank = int(x_slot)
+        # x is a fraction of the crop slack, so the same fraction is fewer
+        # pixels on a tight crop. Aim every copy at an even PIXEL offset and
+        # pan a constant PIXEL distance, so the pitch is identical at every
+        # gate instant whatever zoom the copy drew. Keep is a hill (wide at the
+        # ends, tight in the middle) because the ends need the slack.
+        width_px = float(width or 720)
+        raw["crop_keep"] = _pack_keep_slot(rank, total)
+        slack_px = max(1.0, width_px * (1.0 - raw["crop_keep"]))
+        start_px = _pack_offset(rank, total, width_px)
+        raw["crop_x_frac"] = min(
+            PACK_BAND_HI, max(PACK_BAND_LO, 0.5 + start_px / slack_px)
+        )
+        pan_px = _pack_pan(total, width_px)
+        raw["crop_x_end_frac"] = min(
+            PACK_BAND_HI,
+            max(PACK_BAND_LO, raw["crop_x_frac"] + pan_px / slack_px),
+        )
+        # Wander is drawn in fractions, so its pixel reach grows on a tight
+        # window. Cap it at a pixel budget: the pitch already guarantees the
+        # gap, the amp only has to stay smaller than it.
+        raw["crop_hand_amp_x"] = min(
+            raw["crop_hand_amp_x"],
+            PACK_HAND_MAX_PX / slack_px,
+        )
     if motion_off:
         # Static crop: filtergraph emits the plain crop string when end == start
         # and handheld amps are zero. Drawn after the RNG calls above on purpose.

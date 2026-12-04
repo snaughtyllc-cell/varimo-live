@@ -38,6 +38,8 @@ from .sampler import (
     CROP_OFFSET_LO,
     CROP_Y_KEEP_BOTTOM_HI,
     CROP_Y_KEEP_BOTTOM_LO,
+    PACK_BAND_HI,
+    PACK_BAND_LO,
     clamp_trims,
 )
 from .shot import keeps_bottom_captions
@@ -242,7 +244,12 @@ def _crop_filter(v: dict, duration_s: float, width: int | None = None, height: i
             f"crop=iw*{crop_keep:.4f}:ih*{crop_keep:.4f}:"
             f"(iw-iw*{crop_keep:.4f})*{x0:.4f}:(ih-ih*{crop_keep:.4f})*{y0:.4f}"
         )
-    x_lo, x_hi = CROP_OFFSET_LO, CROP_OFFSET_HI
+    # A pack lays x out across the wider pack band; a single draw stays inside
+    # the calm 0.35-0.65 band the sampler chose for it.
+    if PACK_BAND_LO <= x0 <= PACK_BAND_HI and PACK_BAND_LO <= x1 <= PACK_BAND_HI:
+        x_lo, x_hi = PACK_BAND_LO, PACK_BAND_HI
+    else:
+        x_lo, x_hi = CROP_OFFSET_LO, CROP_OFFSET_HI
     if keeps_bottom_captions(width, height):
         y_lo, y_hi = CROP_Y_KEEP_BOTTOM_LO, CROP_Y_KEEP_BOTTOM_HI
     else:

@@ -26,6 +26,10 @@ from variant_maker.sampler import (
     disable_fast_pixel_ops,
     PACK_HAND_AMP_X,
     PACK_PAN_TRAVEL,
+    PACK_BAND_HI,
+    PACK_BAND_LO,
+    PACK_HAND_MAX_PX,
+    PACK_PITCH_PX,
     PACK_SLOT_GAP,
     _pack_slot_gap,
     ensure_crop_travel,
@@ -997,15 +1001,30 @@ def test_slot_draws_start_order_from_the_slot_not_the_seed():
 
 
 def test_slot_gap_survives_the_handheld_amp():
-    """The handheld sine must not be able to close a slot gap."""
+    """Every rank keeps the same pixel pitch, and wander cannot eat it.
+
+    x is a fraction of slack, so a fixed fraction gap means different pixel
+    gaps on different zooms. The pack is laid out in pixels instead: neighbours
+    stay PACK_PITCH_PX apart at every zoom and every instant.
+    """
+    width = 720
     slots = pack_x_slots(31337, 10)
-    vs = [sample(MEDIUM, 31337 + i, shot="talking_head", duration_s=24.9,
-                 x_slot=slots[i], x_rank_of=10)["video"] for i in range(1, 11)]
-    xs = sorted(v["crop_x_frac"] for v in vs)
-    gap = _pack_slot_gap(10)
-    assert gap > PACK_HAND_AMP_X[1]        # the sine must not be able to close it
-    for a, b in zip(xs, xs[1:]):
-        assert b - a >= gap - 1e-9
-    for v in vs:
-        assert PACK_HAND_AMP_X[0] <= v["crop_hand_amp_x"] <= PACK_HAND_AMP_X[1]
-        assert v["crop_x_frac"] + PACK_PAN_TRAVEL <= CROP_OFFSET_HI + 1e-9
+    rows = []
+    for i in range(1, 11):
+        v = sample(MEDIUM, 31337 + i, shot="talking_head", duration_s=24.9,
+                   width=width, height=1280,
+                   x_slot=slots[i], x_rank_of=10)["video"]
+        slack = width * (1 - v["crop_keep"])
+        rows.append((slots[i], v, (v["crop_x_frac"] - 0.5) * slack,
+                     (v["crop_x_end_frac"] - 0.5) * slack))
+    rows.sort(key=lambda r: r[0])
+    for a, b in zip(rows, rows[1:]):
+        assert b[2] - a[2] == pytest.approx(PACK_PITCH_PX, abs=1e-6)
+        assert b[3] - a[3] == pytest.approx(PACK_PITCH_PX, abs=1e-6)
+    for _, v, start_px, end_px in rows:
+        slack = width * (1 - v["crop_keep"])
+        assert v["crop_hand_amp_x"] * slack <= PACK_HAND_MAX_PX + 1e-9
+        assert abs(start_px) + PACK_HAND_MAX_PX <= slack / 2
+        assert abs(end_px) + PACK_HAND_MAX_PX <= slack / 2
+        assert PACK_BAND_LO <= v["crop_x_frac"] <= PACK_BAND_HI
+        assert PACK_BAND_LO <= v["crop_x_end_frac"] <= PACK_BAND_HI

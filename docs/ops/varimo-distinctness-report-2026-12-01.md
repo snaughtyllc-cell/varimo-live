@@ -264,3 +264,63 @@ This clears the floor by one bit on the worst pair and by four on the median,
 with motion on. The open question is visual: a 6 px pitch is small enough that
 the ten windows will read as almost the same framing. That needs a look check
 before this replaces the old motion arm.
+
+### Motion review, calibration and the three open checks, 2026-12-04
+
+Opus passed both heavy copies on stills and then correctly refused a motion
+verdict: it cannot decode mp4, so its first PASS was on a contact sheet and
+Gemini's sheet PASS "shouldn't count". It also argued that zero duplicate frames
+under a ~0.994x retime can only mean frame blending. Both halves were worth
+answering properly.
+
+**The chain does not blend.** `filtergraph.py` runs `fps=<out_fps>` *before*
+`setpts=<1/speed>*PTS`, source is 48 fps and `out_fps` is 24/25/48, so the
+decimation happens first and the sub-1% retime follows. `minterpolate`,
+`framerate` and `tblend` appear nowhere in the graph. The HQ/RIFE branch that
+*would* synthesise frames is inert here: `neural_ops` is empty on all ten
+variants, no `defer_tempo` key is set, no command mentions rife, and the binary
+and `models/rife/` are both absent.
+
+Proof rather than argument: the same span through the same chain, once ending
+`fps=24` and once ending `select='not(mod(n,2))'`, both raw yuv420p with
+`fps_mode passthrough`, is byte-identical — 66 355 200 bytes, same md5
+`aa5c701e11d3a25f8bd8a334b7d4bbec`. `fps` here *is* a nearest-frame pick.
+
+**The zero-repeat count is VFR, not interpolation.** All three test files carry
+`avg_frame_rate` below nominal against a nominal `r_frame_rate`
+(13272/569 vs 24, 14225/571 vs 25, 26592/557 vs 48). A slowdown with no
+duplication produces exactly that.
+
+**Blend metric, calibrated.** Per variant frame: MAE against the nearest of its
+two source frames versus MAE against their weighted blend. Controls built the
+same way: a `tblend` control scores blend-closer on 38/38 frames at +2.01 MAE
+in favour of the blend; a plain `fps` duplicate control scores 17/38 at -0.23.
+Real variants: `clip_11528355` 2/17 (-0.16), `clip_8b46f3c6` 16/17 (+0.27),
+`clip_c7c8782d` 14/17 (+0.15). All sit on the duplicate signature, two orders
+below the blend signature. No ghosting.
+
+**Frame spacing.** No pick ever skips three source frames. Single-frame gaps
+are 16/553, 2/569 and 6/1108, which is the arithmetic of 48fps decimation at
+0.97-0.996x, not judder.
+
+**The "2.8% slow" 24fps file is a draw, not a bug.** `clip_11528355` drew
+`speed` 0.9709, a 3.0% slowdown, so 23.33 fps average is correct for it. The
+other two drew 0.996 and 0.994 and measure 0.995x. Audio is 60-92 ms longer on
+all three, which is AAC tail padding, not drift; lip-sync cross-correlation held
+within ±20 ms at five points.
+
+**Rebuild shimmer, isolated.** Grain off, fixed crop position, the rebuild stage
+toggled on and off over the same 20 frames, luma flicker per frame:
+`clip_c7c8782d` 0.94-1.01x control and `clip_8b46f3c6` 0.96-1.01x across wall,
+hair and cheek patches. Opus's fail line was 1.5x. The rebuild round-trip adds
+no measurable crawl.
+
+**Verdicts.** Gemini: pass on all three variants, and on the follow-up confirmed
+the md5 settles blending — remaining risks are sub-1% cadence judder and grain
+crawl, both "low to negligible" after platform re-encode. Opus: **ship
+motion-on**, better worst case and no manual escalations, provided the three
+checks above passed — they did. Both ranked motion-on over motion-off.
+
+Artifacts: `testbed/M2/pitch/vis/` — `gem*.txt`, `opus*.txt`, `motion_clip_*.mp4`,
+`sheet_a.jpg`, `sheet_b.jpg`, frame pairs and 2x face crops for the three
+reviewed clips.

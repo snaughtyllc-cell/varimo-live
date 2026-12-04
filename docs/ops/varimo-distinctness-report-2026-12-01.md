@@ -225,3 +225,42 @@ Source 2 favours the old draw on median (27 vs 25) and worst (21 vs 19). That tr
 **Visual gate on the widest tilt.** The 3.56% copy from source 1 and the 3.23% copy, two frames each, against the source. Gemini: PASS, face rigid, skin identical, no corners. Opus: PASS, notes the copies are cropped 1.2-1.3x so the source's own edge sliver is removed, and calls the worst frame merely softer. Opus correctly flagged that speed factors make frame-for-frame timing approximate, so a numeric check was run instead of trusting the eye.
 
 **Numeric corner check.** Outermost 4-pixel column against the 8-pixel-inset column, ten copies: edge sits 0.5-1.8 luma from its neighbour. The source's own edge drops 15.6 against its interior. No black frame is being introduced.
+
+
+### Pixel-pitch pack layout, 2026-12-04
+
+The fan above stopped copies crossing, but x was still a *fraction* of crop
+slack. The same fraction is fewer pixels on a tight crop, so zoom and x were
+cancelling: `clip_e3143768` drew keep 0.94, its whole band was 19 px, and it
+became the weakest copy in every pair. That arm (`zz`) measured worst 15,
+8/10 ship — the only design so far to miss the floor.
+
+`dae334c` lays the pack out in pixels instead:
+
+- **x is an even pixel pitch.** Neighbouring ranks sit 6 px apart, measured
+  against each copy's own slack, and pan a constant 5 px. The pitch is identical
+  at every zoom and every gate instant by construction, not by repair.
+- **keep is a hill, widened at the ends.** The outer ranks carry the largest
+  offset, so they get the widest window; the two middle ranks are tightest. Each
+  mirror pair straddles its rung so no two neighbours share a zoom.
+- **wander is capped at 0.7 px**, below the 6 px pitch, and the filtergraph now
+  clamps to the pack band. Previously it clamped to 0.35–0.65 at render time and
+  silently flattened every copy right of centre onto 0.65.
+
+Re-rendered on the same source and seed, 45 pairs, seven positions:
+
+| arm | preset | worst | median | under 18 | ship |
+|---|---|---|---|---|---|
+| `off2` motion off | medium, 4 escalations | 18 | 23 | 0 | 10/10 |
+| `zz` broken zoom/x | medium | 15 | 22 | 1 | 8/10 |
+| **pitch** | **medium, 0 escalations** | **19** | **25** | **0** | **10/10** |
+
+The arm above `off2` did it on the light preset alone; its four strong
+escalations are what carried its median. Measured x travel with wander applied
+at five instants stayed between 4.2 and 7.9 px on three seeds, i.e. the pitch
+holds. Vs-source minimum is 21, median 28.
+
+This clears the floor by one bit on the worst pair and by four on the median,
+with motion on. The open question is visual: a 6 px pitch is small enough that
+the ten windows will read as almost the same framing. That needs a look check
+before this replaces the old motion arm.

@@ -324,3 +324,58 @@ checks above passed — they did. Both ranked motion-on over motion-off.
 Artifacts: `testbed/M2/pitch/vis/` — `gem*.txt`, `opus*.txt`, `motion_clip_*.mp4`,
 `sheet_a.jpg`, `sheet_b.jpg`, frame pairs and 2x face crops for the three
 reviewed clips.
+
+### Fresh-source confirmation, 2026-12-04 — the pitch arm does not hold
+
+The 10/10 for the pitch arm came from one source. Two untouched library clips
+(720x1280, 7.3 s and 16.6 s) with the same seed and 45 pairs each say it does
+not survive contact with a different draw.
+
+| source | worst | median | under 19 | ship |
+|---|---|---|---|---|
+| 5b4461e309 (the arm's own source) | 19 | 25 | 0 | 10/10 |
+| e25f488222 | **16** | 23 | 2 | 9/10 |
+| 3f99499d97 | **11** | 22 | 4 | 9/10 |
+
+The arm's own minimum was 19 — exactly on the floor, with no margin. That was
+read as a pass; it was a seed that happened to land.
+
+**Mechanism, and it is in the code, not the footage.** `separate_from_same_side`
+(`sampler.py:229`) keeps **one** `_LAST_TILT` chain shared by both sides and
+compares each copy only to `slot - 1`. Same-side copies four and six apart are
+never compared, so the 1.1% rule is only ever enforced against one neighbour.
+The escalated copy is the worst case: it re-draws tilt from the strong preset
+and lands on an unchecked same-side copy.
+
+- `M2/conf/s2` slot 9 escalated and landed **0.41%** from slot 5 (four apart).
+  That pair scores **17**.
+- `M2/conf/s3` slot 10 escalated and landed **0.92%** from slot 4 (six apart).
+  That pair scores **11** at position 3, while reading 20+ elsewhere — the two
+  windows converge mid-clip and their tilts agree, so that instant collapses.
+
+Every pack, including the promoted one, carries ten same-side pairs under 1.1%:
+
+    pitch pack: 0.79 / 1.02 / 0.46 / 0.64 / 0.92 / 0.18 / 0.92 / 0.56 / 0.41 / 0.97 %
+
+The pitch layout itself is clean: window centres are an exact 6 px ladder on
+every source, so x is not the problem. **Tilt spacing is.**
+
+**Second defect, in the harness.** `docs/ops/testbed/measure.py` reads
+`v["video"]` off each manifest entry, but the manifest stores it at
+`v["params"]["video"]`. Params were therefore always `None` and every pair fell
+back to duration-fraction sampling with no trim/speed alignment. Re-scored with
+the params actually attached, source 5b4461e309's own minimum peer pair is 19 —
+unchanged, so that arm's headline survives; but the corrected reader is what the
+fresh numbers above use. `measure2.py` in the same folder carries the fix.
+
+**What this changes.** The pitch arm is good and still ships 9/10 on both new
+sources, which is a normal escalation load. But it is not the 10/10 the report
+claimed, and the weakest pair on the third source (11) is a real miss, not a
+walk. Motion-on stays; the fix is tilt, not layout.
+
+**Proposed fix, not built.** Replace the single `slot - 1` check with a check
+against every already-placed copy on the same side, and re-run it after the
+strong re-draw rather than only during the initial draw. Rung the whole band
+(0.5-4% in 0.39% steps, ~9 rungs) and assign each slot the rung furthest from
+its same-side neighbours, keeping the drawn magnitude as the tie-break inside
+the rung. Both are inside `sampler.py`; the pitch layout does not change.

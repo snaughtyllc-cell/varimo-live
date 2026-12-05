@@ -27,6 +27,13 @@
 }
 
 :root {
+  /* Self-hosted OFL webfonts (see web/FONT-LICENSES.md). Family names come from
+     the @fontsource packages; the variables keep the same names the design uses. */
+  --font-geist-sans: "Geist Variable", system-ui, sans-serif;
+  --font-geist-mono: "Geist Mono Variable", ui-monospace, monospace;
+  --font-sora: "Sora Variable", sans-serif;
+  --font-space-grotesk: "Space Grotesk Variable", sans-serif;
+  --font-instrument: "Instrument Serif", serif;
   color-scheme: light;
   --nav-h: 58px;
   --tab-h: 0px;
@@ -54,9 +61,9 @@ input, select, textarea { font-size: 16px; }
 ::selection { background: #b9f0f2; color: #102326; }
 :focus-visible { outline: 3px solid #7ee0e6; outline-offset: 3px; }
 
-/* Material Symbols Rounded (opsz,wght,FILL,GRAD@24,400,0,0) — loaded via a stylesheet
-   link in app/layout.tsx (not in next/font's curated Google Fonts set). This class
-   applies the icon-font settings the design mock uses on every `material-symbols-rounded` span. */
+/* Material Symbols Rounded (opsz,wght,FILL,GRAD@24,400,0,0) — self-hosted via the
+   @fontsource import in app/layout.tsx. This class applies the icon-font settings the
+   design mock uses on every `material-symbols-rounded` span. */
 .material-symbols-rounded {
   font-family: "Material Symbols Rounded";
   font-weight: normal;

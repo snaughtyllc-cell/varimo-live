@@ -66,3 +66,71 @@ white-label inside our UI.
 1. The distinctness floor holds on fresh sources, not just the tuning source.
 2. A local install runs on a clean Mac without our notes.
 3. Pricing covers Fast COGS at the low end so the opt-in cloud never loses money.
+
+## Tiers, seats and credits — decided 2026-12-05
+
+Resolves the pricing question. The rule underneath all of it: **meter what we
+pay for, never what the customer's own machine does.**
+
+### What is metered and what is not
+
+| cost | who pays | metered? |
+|---|---|---|
+| Local CPU render | nobody, it is their hardware | no |
+| Local GPU / neural ops | nobody, it is their hardware | no |
+| Our cloud CPU/GPU render | us | yes, prepaid credits |
+| AI generation (Venice, Higgsfield, image/video) | us | yes, prepaid credits |
+| Posting slots (uploadpost) | us | yes, pass-through |
+
+Billing local machine time is the mistake to avoid. It reads as unfair, it is a
+support argument, and it does not track our actual cost. Seats and pack volume
+carry the local tier instead.
+
+### Tiers
+
+| tier | price | includes |
+|---|---|---|
+| Solo | $39-49/mo | 1 seat, local renders, capped packs/day, no credits |
+| Agency | $149-199/mo | 5 seats, local renders, unlimited packs, workflows, client separation, VA handoff |
+| Cloud | prepaid credits | cloud render minutes, sold on top of either tier |
+| AI | BYO key free, or prepaid credits | generation through the provider layer |
+
+- Solo undercuts TikFusion by roughly 4x for one operator and costs almost
+  nothing to serve. It is the tier that makes the middle of the market work.
+- Agency keeps TikFusion's price because it is the tier agencies will pay, and
+  it is where seats, clients and volume actually matter.
+- Cloud and AI never expire into the base price. They are bought when needed, so
+  a quiet month costs the customer their subscription only.
+
+### Seats
+
+TikFusion's five-seat hardware lock is the model to copy. Concretely:
+
+- A seat is one activated machine, bound to a stable hardware fingerprint.
+- Activation is a signed token checked at start, with an offline grace window so
+  a working machine keeps working while offline.
+- Deactivating a seat is self-serve from the account page, so a dead laptop does
+  not need support.
+- Exceeding the seat count prompts an upgrade, not a hard stop mid-render.
+
+Seat binding stops casual sharing. It does not stop a determined person reading
+the Python. Server-side rendering of the expensive ops is the later answer to
+that; seats are enough for launch.
+
+### Credit rules
+
+- Credits are prepaid, non-refundable, and bought in packs.
+- Every cloud or AI action shows its price before it runs, and the estimated
+  cost is written to the job record.
+- A job that fails on our side is refunded automatically. A job the customer
+  cancels after it started is not.
+- Bring-your-own-key generation costs no credits; only managed keys do.
+- Credits never expire while the subscription is active. On cancel, they stay
+  redeemable for 90 days.
+
+### Why this beats both competitors
+
+TikFusion has one price and one audience because it has no free-cost path.
+Buzzfy has no expensive path because it never renders. A local-first product can
+have both: a cheap tier that costs us nothing to serve, an agency tier priced
+like the incumbent, and usage sold on top where the real marginal cost is.

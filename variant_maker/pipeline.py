@@ -35,6 +35,7 @@ from .sampler import (
     roll_sign,
     sample,
     spaced_down,
+    release_tilt,
     separate_from_same_side,
     spaced_magnitude,
     pack_x_slots,
@@ -143,10 +144,11 @@ def _apply_variant_policy(
     # 0.5% apart on tilt, and the A/B on 2026-12-02 measured those pairs at
     # 13-14. On this cadence every same-side pair differs on exposure, while
     # adjacent pairs keep their 3.2%+ tilt gap.
-    # Three exposure levels on a three-slot cycle, so two-apart pairs differ by
-    # at least one level and four-apart pairs differ by two. Two levels put
-    # four-apart copies back on the same exposure with only 1.0% of tilt.
-    video["brightness"] = round(BRIGHT_LEVELS[slot % 3] * BRIGHT_PARITY * 0.75, 4)
+    # One exposure level per copy on a side, on the same cadence as the tilt
+    # lattice. Three levels repeated at six apart, where the tilt lattice and
+    # the crop can also agree, which is how the third confirmation source
+    # produced an 11-bit pair.
+    video["brightness"] = round(BRIGHT_LEVELS[slot % len(BRIGHT_LEVELS)] * BRIGHT_PARITY * 0.75, 4)
     if rotate_off:
         video["rotate_deg"] = 0.0
     else:
@@ -568,7 +570,10 @@ def run(config: dict, *, on_event=None) -> Manifest:
             look_info = snap["look"]
             u = snap["u"]
             r = snap["r"]
+            if not keystone_escalated:
+                release_tilt(i)
             preset_used = snap["preset_used"]
+            release_tilt(i)
             escalated = False
             look_info = {**look_info, **_write_look_stills()}
             _emit_looking()
@@ -598,7 +603,12 @@ def run(config: dict, *, on_event=None) -> Manifest:
                     continue
                 raised = True
                 video = dict(base_params.get("video") or {})
-                video["keystone_a"] = sign * mag
+                # KEYSTONE_RAISE endpoints sit on the same-side lattice (0.04 is
+                # its top rung), so a raise can land exactly on a same-side copy.
+                # Re-place it through the separator at the raised magnitude.
+                video["keystone_a"] = sign * separate_from_same_side(
+                    mag, i, lo=TILT_BAND[0], hi=max(TILT_BAND[1], mag),
+                )
                 params = {**base_params, "video": video}
                 emit("rendering", index=i, attempt=attempt_no)
                 _, cmd = render_variant(src, params, platform, path)

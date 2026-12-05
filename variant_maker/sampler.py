@@ -20,6 +20,7 @@ Color stays zero-mean; bounds stay intact.
 from __future__ import annotations
 
 import hashlib
+import math
 import random
 from dataclasses import replace
 
@@ -164,10 +165,12 @@ TILT_BAND = (0.005, 0.040)
 ROLL_BAND = (0.6, 1.2)
 # Exposure parity step. 2% measured 9 bits on its own; the policy applies 1.5%.
 BRIGHT_PARITY = 0.02
-# Exposure cycles through three levels (the two-apart cadence), so no two- or
-# four-apart pair shares the same level. Three levels keep a 3% spread across
-# the pack, which is inside the 2.5% preset band once centred.
-BRIGHT_LEVELS = (-1.0, 1.0, 0.0)
+# Five levels, one per copy on a side, stepped at 0.75 of the 1.5% parity so the
+# spread stays inside the 2.5% preset band. Three levels repeated at six apart:
+# those pairs shared exposure and 0.92% of tilt, and two copies six apart that
+# also drift together collapsed to 11 bits. Adjacent copies share a level; the
+# five-apart cadence covers every same-side pair.
+BRIGHT_LEVELS = (-1.0, -0.5, 0.0, 0.5, 1.0)
 
 
 def apply_rotate_safe(deg: float, shot: str | None, *, allow_zero: bool = False) -> float:
@@ -226,33 +229,69 @@ def spaced_magnitude(
     return round(min(hi, lo + step * slot), 4)
 
 
-def separate_from_same_side(
-    mag: float, index: int, *, lo: float, hi: float, min_gap: float = 0.011,
-) -> float:
-    """Keep the drawn tilt magnitude; only push it if a same-side pair is too close.
+# Same-side tilt floor. The band is 3.5% and five copies share each side, so
+# five rungs cannot sit 1.1% apart: the maximin gap is (hi - lo) / 4 = 0.875%.
+# The old 1.1% rule was only ever enforced against the previous slot, which let
+# farther same-side pairs collapse to 0.18%.
+TILT_MIN_GAP = 0.011
 
-    Tilt flips every copy, so the copies that can collide are two apart (they
-    share a side and their pair is fixed by the slot order). Snapping every copy
-    onto fixed rungs guarantees spacing but flattens the draw; this walks the
-    two-apart chain and moves only the copies that would land within
-    ``min_gap`` of the previous same-side copy. The original random draw is
-    preserved wherever it already clears.
+
+def _tilt_rungs(lo: float, hi: float, slots: int) -> list[float]:
+    """One rung per copy on a side, evenly spread across the band.
+
+    Tilt alternates side every copy, so at most ``slots`` copies share a side and
+    those are the only ones that can collide. Even rungs are the maximin layout
+    for a fixed count, so every same-side pair gets the same gap — no pair can
+    collapse while another sits wide.
+    """
+    if slots <= 1:
+        return [round((lo + hi) / 2, 4)]
+    return [round(lo + (hi - lo) * i / (slots - 1), 4) for i in range(slots)]
+
+
+def separate_from_same_side(
+    mag: float, index: int, *, lo: float, hi: float,
+    min_gap: float = TILT_MIN_GAP, slots: int = 5,
+) -> float:
+    """Give this copy a free tilt rung as close to its draw as the floor allows.
+
+    Tilt alternates side every copy, so copies two, four and six apart share a
+    side and can collide. The old code only compared with the previous slot,
+    which let the strong re-draw in ``pipeline._try_peer_strong`` land 0.4% from
+    an unchecked same-side copy (measured 17 and 11 bits).
+
+    A rung is free when it is not taken on this side. Among the free rungs, the
+    ones clearing ``min_gap`` from every placed same-side copy win; if the band
+    is too full for that, the maximin rung wins instead of collapsing. The draw
+    picks within the surviving set, so the seed still decides the order.
     """
     mag = abs(float(mag))
-    slot = max(0, index - 1) // 2
-    if slot == 0:
-        _LAST_TILT.clear()  # a fresh run starts at slot 0; drop the last run's chain
-    target = mag
-    prev = _LAST_TILT.get(slot - 1) if slot else None
-    if prev is not None and abs(target - prev) < min_gap:
-        # Walk away from the neighbour, in the direction with more room left.
-        target = prev + min_gap if (hi - prev) >= (prev - lo) else prev - min_gap
-    target = min(hi, max(lo, target))
-    _LAST_TILT[slot] = target
+    side = index % 2
+    if index == 1:
+        _LAST_TILT.clear()
+    # A re-place of a copy already on the board (the strong re-draw) frees it.
+    _LAST_TILT.pop(index, None)
+    placed = [v for k, v in _LAST_TILT.items() if k % 2 == side]
+    free = [
+        r for r in _tilt_rungs(lo, hi, slots)
+        if all(abs(r - p) > min_gap - 1e-9 for p in placed)
+    ] or [r for r in _tilt_rungs(lo, hi, slots) if all(abs(r - p) > 1e-9 for p in placed)]
+    pool = free or _tilt_rungs(lo, hi, slots)
+    clear = [r for r in pool if all(abs(r - p) >= min_gap - 1e-9 for p in placed)]
+    if clear:
+        target = min(clear, key=lambda r: abs(r - mag))
+    else:
+        target = max(pool, key=lambda r: min((abs(r - p) for p in placed), default=0.0))
+    _LAST_TILT[index] = target
     return round(target, 4)
 
 
 _LAST_TILT: dict[int, float] = {}
+
+def release_tilt(index: int) -> None:
+    """Drop a copy from the board so its rung is free again after a rollback."""
+    _LAST_TILT.pop(int(index), None)
+
 
 
 def spaced_down(

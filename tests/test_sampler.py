@@ -965,18 +965,51 @@ def test_exposure_covers_every_same_side_pair():
             assert abs(values[i] - values[i + gap]) > 1e-9, (gap, i, values)
 
 
-def test_same_side_separation_keeps_the_draw_and_only_moves_clashes():
-    """The drawn tilt survives; only a too-close same-side pair is pushed."""
+def test_same_side_separation_never_lets_two_copies_share_tilt():
+    """Every same-side pair clears the achievable gap, however the draws fall.
+
+    The band cannot hold five copies at the old 1.1% (that needs 4.4%), so the
+    contract is the maximin gap (hi - lo) / 4. The regression this exists for:
+    the strong re-draw placed a copy 0.41% from a same-side copy four slots away
+    because only the previous slot was ever checked.
+    """
     from variant_maker.sampler import separate_from_same_side
 
-    far = [separate_from_same_side(0.012, i, lo=0.005, hi=0.040) for i in range(1, 3)]
-    assert far == [0.012, 0.012]
+    import random
 
-    vals = [separate_from_same_side(0.02, i, lo=0.005, hi=0.040) for i in range(1, 11)]
-    slot_vals = [vals[i] for i in range(0, len(vals), 2)]
-    for a, b in zip(slot_vals, slot_vals[1:]):
-        assert abs(a - b) >= 0.011 - 1e-9
-    assert all(0.005 - 1e-9 <= v <= 0.040 + 1e-9 for v in vals)
+    band_lo, band_hi = TILT_BAND
+    floor = (band_hi - band_lo) / 4
+    for trial in range(60):
+        rng = random.Random(trial)
+        draws = [rng.uniform(band_lo, band_hi) for _ in range(10)]
+        vals = [separate_from_same_side(d, i, lo=band_lo, hi=band_hi) for i, d in enumerate(draws, 1)]
+        assert all(band_lo - 1e-9 <= v <= band_hi + 1e-9 for v in vals)
+        for side in (vals[::2], vals[1::2]):
+            assert len(set(side)) == 5
+            for a, b in zip(side, side[1:]):
+                assert abs(a - b) >= floor - 1e-4, (trial, side)
+
+
+def test_same_side_separation_follows_the_draw_within_the_lattice():
+    """The seed still decides: a low draw sits below a high one."""
+    from variant_maker.sampler import separate_from_same_side
+
+    low = separate_from_same_side(TILT_BAND[0], 1, lo=TILT_BAND[0], hi=TILT_BAND[1])
+    high = separate_from_same_side(TILT_BAND[1], 1, lo=TILT_BAND[0], hi=TILT_BAND[1])
+    assert low == pytest.approx(TILT_BAND[0])
+    assert high == pytest.approx(TILT_BAND[1])
+    # A second copy on the same side may not reuse the low rung.
+    second = separate_from_same_side(TILT_BAND[0], 1, lo=TILT_BAND[0], hi=TILT_BAND[1])
+    third = separate_from_same_side(TILT_BAND[0], 3, lo=TILT_BAND[0], hi=TILT_BAND[1])
+    assert third > second
+
+
+def test_separate_from_same_side_is_order_bound_not_sign_bound():
+    """Sign comes from alternate_sign after this; only magnitudes reach it."""
+    from variant_maker.sampler import separate_from_same_side
+
+    vals = [separate_from_same_side(0.02, i, lo=TILT_BAND[0], hi=TILT_BAND[1]) for i in range(1, 11)]
+    assert all(v > 0 for v in vals)
 
 
 def test_pack_x_slots_is_a_permutation_and_stable():

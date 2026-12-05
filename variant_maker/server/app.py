@@ -1363,18 +1363,26 @@ def create_app(
                     return JSONResponse({"detail": "HQ API disabled"}, status_code=404)
                 return await call_next(request)
             path = request.url.path
-            if path == "/api/hq/jobs" or path.startswith("/api/hq/jobs/"):
+            # Bearer grant: machine clients (HQ, MCP). Checked before the cookie
+            # so an agent never needs a browser session.
+            grant = None
+            if request.headers.get("authorization", "").startswith("Bearer "):
                 from .hq_api import authenticate
-                grant = authenticate(request.headers.get("authorization", ""),
+                grant = authenticate(request.headers["authorization"],
                                      auth_env.get("VARIMO_HQ_API_KEYS_JSON", ""), wall_now())
-                user = tenants.get_user(grant["email"]) if grant else None
-                if user is None or user.workspace_id != grant["workspace_id"]:
-                    return JSONResponse({"detail": "invalid HQ credential"}, status_code=401)
-                tenant_cv.set(hub.bundle(user.workspace_id))
-                request.state.user = user
-                request.state.viewing_workspace_id = user.workspace_id
-                request.state.hq_models = None if grant.get("model_scope") == "workspace" else grant["models"]
-                return await call_next(request)
+                if grant is not None:
+                    user = tenants.get_user(grant["email"])
+                    if user is None or user.workspace_id != grant["workspace_id"]:
+                        return JSONResponse({"detail": "invalid HQ credential"}, status_code=401)
+                    tenant_cv.set(hub.bundle(user.workspace_id))
+                    request.state.user = user
+                    request.state.viewing_workspace_id = user.workspace_id
+                    # Model scope only constrains the HQ job model field; every
+                    # other route ignores it.
+                    request.state.hq_models = (
+                        None if grant.get("model_scope") == "workspace" else grant["models"]
+                    )
+                    return await call_next(request)
             sess = read_session(request.cookies.get(COOKIE_NAME), auth_secret)
             user = tenants.get_user(sess["email"]) if sess else None
             if user is None or not user.workspace_id:

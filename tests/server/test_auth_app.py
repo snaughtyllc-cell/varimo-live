@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
+import time
 from urllib.parse import parse_qs, urlparse
 
 from fastapi.testclient import TestClient
@@ -723,3 +725,36 @@ def test_internal_workspace_stays_uncapped(tmp_path):
     )
     assert created.status_code == 201
 
+
+def test_bearer_grant_reaches_non_hq_routes(tmp_path):
+    """A machine client (MCP, HQ) authenticates without a browser cookie.
+
+    The bearer branch used to be gated to /api/hq/* only, so an agent could not
+    read the gallery or start a pack. The grant must open the normal API too.
+    """
+    token = "agent-token-0123456789abcdef0123456789"
+    digest = hashlib.sha256(token.encode()).hexdigest()
+
+    # First pass establishes the admin workspace for this tmp_path.
+    app, _ = _auth_app(tmp_path)
+    admin = TestClient(app)
+    _login(admin, "jeff")
+    me = admin.get("/api/auth/me").json()
+
+    grant = json.dumps([{
+        "sha256": digest,
+        "expires_at": time.time() + 3600,
+        "scope": "varimo:jobs",
+        "workspace_id": me["workspace_id"],
+        "email": ADMIN,
+        "model_scope": "workspace",
+    }])
+    app2, _ = _auth_app(tmp_path, extra_env={"VARIMO_HQ_API_KEYS_JSON": grant})
+    TestClient(app2).get("/api/auth/me")  # warm
+    headers = {"authorization": f"Bearer {token}"}
+
+    agent = TestClient(app2)
+    assert agent.get("/api/gallery", headers=headers).status_code == 200
+    assert agent.get("/api/queue", headers=headers).status_code == 200
+    assert agent.get("/api/gallery").status_code == 401
+    assert agent.get("/api/gallery", headers={"authorization": "Bearer nope"}).status_code == 401

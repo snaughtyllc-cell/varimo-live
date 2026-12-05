@@ -134,3 +134,19 @@ TikFusion has one price and one audience because it has no free-cost path.
 Buzzfy has no expensive path because it never renders. A local-first product can
 have both: a cheap tier that costs us nothing to serve, an agency tier priced
 like the incumbent, and usage sold on top where the real marginal cost is.
+
+## Build order — 2026-12-05
+
+Locked so the next actions are unambiguous. Front door before polish:
+
+1. **MCP server** (`docs/specs/2026-12-05-mcp-server.md`). Smallest real front
+   door, proves the API is complete, demoable while the installer is unfinished.
+2. **Local single-user launch** — one double-click that starts the API and opens
+   the UI with no terminal, venv or Node.
+3. **Sign, notarise, installer.**
+4. **Seats and activation** against the rule in the tiers section.
+5. **Canary the engine change** to the live system, old path one config away.
+6. **Clean-install on a Mac that is not this one.**
+
+The provider layer and the uploadpost partnership come after step 6. Nothing in
+1-6 depends on either.

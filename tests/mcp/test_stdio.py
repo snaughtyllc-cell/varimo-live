@@ -1,13 +1,11 @@
 """Real stdio: the SDK's own client spawns `variant-mcp` and lists tools."""
 from __future__ import annotations
 
-import asyncio
 import json
 import socket
 import threading
 import time
 
-import httpx
 import pytest
 import uvicorn
 from mcp import types
@@ -65,18 +63,17 @@ async def test_stdio_lists_tools_and_scores(tmp_path):
         cwd="/Users/jefftingling/varimo-diagnosis-20261114/repo",
     )
     try:
-        async with stdio_client(params) as streams:
-            async with ClientSession(*streams) as session:
-                await session.initialize()
-                tools = await session.list_tools()
-                names = {t.name for t in tools.tools}
-                assert "score_source" in names
-                result = await session.call_tool("score_source", {"source_id": "src_1"})
-                text = result.content[0]
-                assert isinstance(text, types.TextContent)
-                report = json.loads(text.text)
-                assert report["weakest_peer_bits"] == 22
-                assert report["ship"] is True
+        async with stdio_client(params) as streams, ClientSession(*streams) as session:
+            await session.initialize()
+            tools = await session.list_tools()
+            names = {t.name for t in tools.tools}
+            assert "score_source" in names
+            result = await session.call_tool("score_source", {"source_id": "src_1"})
+            text = result.content[0]
+            assert isinstance(text, types.TextContent)
+            report = json.loads(text.text)
+            assert report["weakest_peer_bits"] == 22
+            assert report["ship"] is True
     finally:
         server.should_exit = True
         thread.join(timeout=5)

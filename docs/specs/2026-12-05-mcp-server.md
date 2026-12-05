@@ -1,7 +1,17 @@
 # Spec — MCP server for Varimo
 
-Status: proposed, not built. Target: first tool callable from Claude Desktop,
-Codex and Cursor against a local Varimo.
+Status: built 2026-12-05 on `feat/varimo-distinctness`. `variant_mcp/`,
+`variant-mcp`, `variant-mcp-token`, stdio and `mcp` extra. Not yet promoted to
+the live engine. Target: first tool callable from Claude Desktop, Codex and
+Cursor against a local Varimo.
+
+**Built notes.** The bearer grant already existed for HQ; it now opens every
+`/api/*` route, which is what let a machine client read the gallery at all. A
+mint prunes expired rows and caps at 28 so HQ's 32-row config limit is never
+crossed; plaintext lands in a 0600 file, digests in the environment. `score_source`
+reports the recorded per-copy bits and judges by the worst pair at an 18 floor.
+`make_pack` (regenerate) has no caption switch, so it does not caption;
+Drive and upload packs do.
 
 ## Why
 

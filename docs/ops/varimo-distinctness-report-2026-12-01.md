@@ -416,3 +416,19 @@ costs framing.
 
 **Not yet done.** s2 came up 18 rather than the 19-21 elsewhere, so a second
 independent source should confirm the floor before this is called done.
+
+### Fix round 1, confirmation on two more sources, 2026-12-05
+
+Two more unseen sources, same seed, same gate:
+
+| source | worst | median | under 19 | ship |
+|---|---|---|---|---|
+| 2c6c6e0681 | **20** | 24 | 0 | 10/10, 1 escalation |
+| 19f18ecda7 | **19** | 27 | 0 | 10/10, 0 escalations |
+
+Across all five sources after the fix: worst 18, 18, 19, 19, 20; zero pairs
+under 19 on four of five and one at the floor on the fifth. Before the fix the
+same three sources read 19, 16 and 11. The floor holds under repetition.
+
+The remaining 18 is `e25f488222` slots 5/10 — both mid-left, near-equal zoom,
+flat 0.62-0.72 profile at every position. Two ordinary similar crops.

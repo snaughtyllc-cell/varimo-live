@@ -31,6 +31,7 @@ variant-farm = "variant_maker.farm.cli:main"
 variant-server = "variant_maker.server.cli:main"
 variant-mcp-token = "variant_maker.server.cli:token_main"
 variant-mcp = "variant_mcp.server:main"
+variant-launch = "variant_maker.launch:main"
 
 [build-system]
 requires = ["setuptools>=68"]

@@ -1,0 +1,217 @@
+"""`variant-launch` — one command that brings Varimo up on this Mac.
+
+Starts the API and the web UI on loopback, seeds a local admin, signs a one-use
+grant and opens the browser already logged in. Second run reuses everything.
+
+Loopback only. Nothing here is meant to face a LAN or the internet.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import secrets
+import socket
+import subprocess
+import sys
+import time
+import webbrowser
+from pathlib import Path
+
+import httpx
+
+ADMIN_FILE = "launch_admin.json"
+# Next bakes the rewrite target in at build time, so this port is not free.
+API_PORT = 8000
+GRANT_FILE = "launch_grant.json"
+DEFAULT_EMAIL = "you@varimo.local"
+
+
+def find_free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def wait_http(url: str, seconds: float) -> bool:
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        try:
+            if httpx.get(url, timeout=1.0).status_code < 500:
+                return True
+        except httpx.HTTPError:
+            pass
+        time.sleep(0.25)
+    return False
+
+
+def ensure_admin(auth_dir: Path) -> str:
+    """Idempotent: reuse the launch admin, or create the only workspace."""
+    from variant_maker.server.tenants import TenantStore, UserInfo
+
+    marker = auth_dir / ADMIN_FILE
+    if marker.is_file():
+        data = json.loads(marker.read_text())
+        return data["email"]
+    email = (os.environ.get("VARIMO_LAUNCH_EMAIL") or DEFAULT_EMAIL).strip().lower()
+    store = TenantStore(str(auth_dir / "tenants.json"))
+    ws = store.create_workspace(name="Local")
+    store.upsert_user(UserInfo(email=email, name="You", workspace_id=ws.id, role="owner"))
+    marker.write_text(json.dumps({"email": email, "workspace_id": ws.id}))
+    return email
+
+
+def sign_grant(secret: str, email: str) -> str:
+    """One-use nonce over the HQ SSO HMAC scheme."""
+    from variant_maker.server.hq_sso import sign_hq_token
+
+    now = time.time()
+    claims = {
+        "iss": "hq", "aud": "varimo", "sub": "launch", "email": email, "name": "You",
+        "jti": secrets.token_hex(16), "iat": now, "exp": now + 60, "role": "admin",
+    }
+    return sign_hq_token(claims, secret)
+
+
+def write_grant(path: Path, token: str) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump({"token": token}, fh)
+
+
+def token_for(data_dir: Path) -> str:
+    """Reuse a live machine token, or mint one for the MCP front door."""
+    from variant_maker.server import tokens
+
+    marker = data_dir / "auth" / ADMIN_FILE
+    email = json.loads(marker.read_text())["email"]
+    ws_id = json.loads(marker.read_text())["workspace_id"]
+
+    path = data_dir / "auth" / "mcp_token"
+    existing = tokens.read_plaintext(str(path))
+    if existing:
+        try:
+            import time as _t
+            expiry = json.loads(path.read_text()).get("expires_at") or 0
+            if expiry > _t.time() + 86_400:
+                return existing
+        except (OSError, ValueError):
+            pass
+    env: dict[str, str] = {}
+    token, _digest, expires = tokens.mint_token(env, ws_id, email, 90)
+    tokens.write_plaintext(str(path), token, expires)
+    return token
+
+
+def log_line(msg: str, log_dir: Path) -> None:
+    print(msg, flush=True)
+    with open(log_dir / "launch.log", "a", encoding="utf-8") as fh:
+        fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(prog="variant-launch")
+    p.add_argument("--data-dir", default=".vmdata")
+    p.add_argument("--no-open", action="store_true")
+    p.add_argument("--rebuild", action="store_true", help="force a fresh web build")
+    args = p.parse_args()
+
+    root = Path(__file__).resolve().parent.parent
+    data_dir = Path(args.data_dir).resolve()
+    auth_dir = data_dir / "auth"
+    auth_dir.mkdir(parents=True, exist_ok=True)
+    log_dir = data_dir / "logs"
+    log_dir.mkdir(exist_ok=True)
+
+    web = root / "web"
+    for needed in (web / "package.json", Path(sys.executable)):
+        if not needed.exists():
+            raise SystemExit(f"missing {needed}")
+
+    email = ensure_admin(auth_dir)
+    if (args.rebuild or not (web / ".next").is_dir()
+            or not (web / "node_modules").is_dir()):
+        log_line("first run: installing and building the UI (a few minutes)...", log_dir)
+        build_env = {**os.environ, "API_PROXY_TARGET": f"http://127.0.0.1:{API_PORT}"}
+        for cmd in (["npm", "ci", "--no-audit", "--no-fund"], ["npm", "run", "build"]):
+            run = subprocess.run(cmd, check=False, cwd=web, env=build_env,
+                                    capture_output=True, text=True)
+            if run.returncode != 0:
+                (log_dir / "build.log").write_text(run.stdout + run.stderr)
+                raise SystemExit(f"{' '.join(cmd)} failed; see {log_dir / 'build.log'}")
+
+    from variant_maker.server import tokens
+    from variant_maker.server.sessions import SECRET_ENV, load_or_create_secret
+
+    secret = load_or_create_secret(str(auth_dir / "secret"), environ={})
+    sso_secret = secrets.token_urlsafe(32)
+    env = {
+        **os.environ,
+        "VARIANT_AUTH_ADMIN_EMAIL": email,
+        SECRET_ENV: secret,
+        "VARIMO_SSO_SECRET": sso_secret,
+        tokens.ENV_KEYS: json.dumps([{
+            "sha256": hashlib.sha256(token_for(data_dir).encode()).hexdigest(),
+            "expires_at": time.time() + 90 * 86_400,
+            "scope": "varimo:jobs", "workspace_id": json.loads(
+                (auth_dir / ADMIN_FILE).read_text())["workspace_id"],
+            "email": email, "model_scope": "workspace",
+        }]),
+    }
+
+    api_port, web_port = API_PORT, find_free_port()
+    procs: list[subprocess.Popen] = []
+    try:
+        api_log = open(log_dir / "api.log", "a", encoding="utf-8")
+        api = subprocess.Popen(
+            [sys.executable, "-m", "variant_maker.server.cli", "--host", "127.0.0.1",
+             "--port", str(api_port), "--data-dir", str(data_dir)],
+            cwd=root, env=env, stdout=api_log, stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        procs.append(api)
+        if not wait_http(f"http://127.0.0.1:{api_port}/api/health", 40):
+            raise SystemExit(f"API did not start; see {log_dir / 'api.log'}")
+
+        web_log = open(log_dir / "web.log", "a", encoding="utf-8")
+        ui = subprocess.Popen(
+            ["npm", "run", "start", "--", "-p", str(web_port)],
+            cwd=web, env={**env, "API_PROXY_TARGET": f"http://127.0.0.1:{api_port}"},
+            stdout=web_log, stderr=subprocess.STDOUT, start_new_session=True,
+        )
+        procs.append(ui)
+        if not wait_http(f"http://127.0.0.1:{web_port}/login", 60):
+            raise SystemExit(f"UI did not start; see {log_dir / 'web.log'}")
+
+        # The browser does the exchange so the session cookie lands in its jar.
+        grant = sign_grant(sso_secret, email)
+        write_grant(auth_dir / GRANT_FILE, grant)
+        url = f"http://127.0.0.1:{web_port}/sso/hq#token={grant}"
+        log_line(f"Varimo is up: http://127.0.0.1:{web_port}/", log_dir)
+        log_line(f"API {api_port} | web {web_port} | data {data_dir}", log_dir)
+        log_line(f"MCP token file: {auth_dir / 'mcp_token'}", log_dir)
+        if not args.no_open:
+            webbrowser.open(url)
+        log_line("Press Ctrl-C to stop.", log_dir)
+        while all(proc.poll() is None for proc in procs):
+            time.sleep(1)
+        raise SystemExit("a process exited; see the logs in " + str(log_dir))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        # npm spawns next as a grandchild; signal the group so nothing is orphaned.
+        for proc in reversed(procs):
+            try:
+                os.killpg(proc.pid, 15)
+            except (ProcessLookupError, PermissionError):
+                proc.terminate()
+        for proc in procs:
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
+if __name__ == "__main__":
+    main()

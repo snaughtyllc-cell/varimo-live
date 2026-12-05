@@ -151,3 +151,7 @@ def token_main() -> None:
     print(f"  export {tokens.ENV_KEYS}='{env[tokens.ENV_KEYS]}'")
     print("Point the MCP client at that file (it is 0600), or paste the token.")
     sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()

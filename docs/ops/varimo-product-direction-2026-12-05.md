@@ -141,8 +141,14 @@ Locked so the next actions are unambiguous. Front door before polish:
 
 1. **MCP server** (`docs/specs/2026-12-05-mcp-server.md`). Smallest real front
    door, proves the API is complete, demoable while the installer is unfinished.
-2. **Local single-user launch** — one double-click that starts the API and opens
-   the UI with no terminal, venv or Node.
+2. **Local single-user launch** — `variant-launch` (built 2026-12-05): starts
+   the API and UI on loopback, seeds a local admin, signs a one-use grant and
+   opens the browser already signed in. Second run reuses everything.
+   Limits to know: the API port is fixed at 8000 because Next bakes the proxy
+   target at build time; the UI needs a build on first run and after any web
+   change; because `VARIANT_AUTH_ADMIN_EMAIL` is set, this path needs an
+   internet connection to load the Google fonts in `layout.tsx` (the engine
+   itself does not).
 3. **Sign, notarise, installer.**
 4. **Seats and activation** against the rule in the tiers section.
 5. **Canary the engine change** to the live system, old path one config away.

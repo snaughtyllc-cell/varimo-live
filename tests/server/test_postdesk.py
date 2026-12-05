@@ -161,7 +161,9 @@ def test_hq_target_full_flow_requires_click_and_is_tenant_bound(
         ).status_code
         == 403
     )
-    assert api.get("/api/jobs", headers=headers).status_code == 401
+    # The grant now opens every /api route (MCP needs the gallery), not just HQ.
+    assert api.get("/api/jobs", headers=headers).status_code == 200
+    assert api.get("/api/jobs").status_code == 401
     if initial_route == "api_lost":
         from variant_maker.server import postdesk
 

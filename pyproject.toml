@@ -23,18 +23,21 @@ server = [
     "stripe>=12.5",
 ]
 serverless = ["boto3>=1.34"]
+mcp = ["mcp>=2.0", "httpx>=0.27"]
 
 [project.scripts]
 variant-maker = "variant_maker.cli:main"
 variant-farm = "variant_maker.farm.cli:main"
 variant-server = "variant_maker.server.cli:main"
+variant-mcp-token = "variant_maker.server.cli:token_main"
+variant-mcp = "variant_mcp.server:main"
 
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["variant_maker*"]
+include = ["variant_maker*", "variant_mcp*"]
 
 [tool.setuptools.package-data]
 variant_maker = ["fonts/*.ttf", "fonts/NOTICE"]

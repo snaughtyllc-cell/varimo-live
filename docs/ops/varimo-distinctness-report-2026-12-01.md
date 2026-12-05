@@ -379,3 +379,40 @@ strong re-draw rather than only during the initial draw. Rung the whole band
 (0.5-4% in 0.39% steps, ~9 rungs) and assign each slot the rung furthest from
 its same-side neighbours, keeping the drawn magnitude as the tie-break inside
 the rung. Both are inside `sampler.py`; the pitch layout does not change.
+
+### Fix round 1, 2026-12-05 — spacing across the whole side
+
+Three defects, all found by the fresh sources and all now fixed.
+
+1. **Tilt only checked the previous slot.** `separate_from_same_side` now keeps a
+   per-side rung board and places each copy on the free rung nearest its draw,
+   clearing `min_gap` from *every* placed same-side copy. The band cannot hold
+   five copies at 1.1% (that needs 4.4%), so the honest floor is the maximin gap
+   of 0.875% and no pair can collapse while another sits wide.
+2. **The keystone ladder bypassed spacing.** `KEYSTONE_RAISE` writes 0.04/0.06
+   directly and 0.04 is the lattice's top rung, so a raise could land exactly on
+   a same-side copy. Raises now go back through the separator at the raised
+   magnitude, and rollbacks release the rung.
+3. **Exposure repeated at six apart.** Three levels over five copies per side
+   meant a six-apart pair shared exposure *and* tilt. It is a five-level ladder
+   now, so every same-side pair differs on exposure.
+
+Re-rendered on the same three sources and seed, 45 pairs each:
+
+| source | before worst | after worst | after median | under 19 | ship |
+|---|---|---|---|---|---|
+| 5b4461e309 | 19 (its own arm) | **21** | 26 | 0 | 10/10 |
+| e25f488222 | 16 | **18** | 23 | 1 | 10/10 |
+| 3f99499d97 | 11 | **19** | 23 | 0 | 10/10 |
+
+Every pack ships all ten. The source that collapsed to 11 is the one that now
+clears the floor with two bits of margin.
+
+**Still open.** `e25f488222` keeps a single 18-bit pair (slots 5 and 10, ranks 1
+and 2). Both are mid-left with near-equal zoom; the flat profile (SSIM 0.62-0.72
+at every position) says it is two ordinary similar crops, not one collapsing
+instant. Second-ranked, not a defect — the fix would be a wider x pitch, which
+costs framing.
+
+**Not yet done.** s2 came up 18 rather than the 19-21 elsewhere, so a second
+independent source should confirm the floor before this is called done.

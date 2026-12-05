@@ -429,12 +429,24 @@ def pack_x_slots(master_seed: int, count: int) -> dict[int, int]:
 
     The slot a copy gets must be the same on a retry and on every machine, so it
     is derived from the master seed rather than drawn from the copy's own stream.
-    A permutation also keeps the mix of tilts and crops from lining up with the
-    left-to-right order.
+    Ranks are partitioned by parity before the shuffle so same-side copies --
+    the ones that share a tilt side -- always sit at least two ranks apart. A
+    plain shuffle let a four-apart pair land on neighbouring ranks, and the two
+    then drifted into each other mid-clip and scored 17.
     """
-    order = list(range(count))
-    random.Random(int(master_seed) ^ 0xB17E5EED).shuffle(order)
-    return {i + 1: rank for i, rank in enumerate(order)}
+    rng = random.Random(int(master_seed) ^ 0xB17E5EED)
+    evens = list(range(0, count, 2))
+    odds = list(range(1, count, 2))
+    rng.shuffle(evens)
+    rng.shuffle(odds)
+    odd_idx = list(range(1, count + 1, 2))
+    even_idx = list(range(2, count + 1, 2))
+    slots = {}
+    for i, rank in zip(odd_idx, evens):
+        slots[i] = rank
+    for i, rank in zip(even_idx, odds):
+        slots[i] = rank
+    return slots
 
 
 def ensure_crop_travel(

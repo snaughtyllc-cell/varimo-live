@@ -1020,6 +1020,21 @@ def test_pack_x_slots_is_a_permutation_and_stable():
     assert pack_x_slots(4243, 10) != a          # different pack, different order
 
 
+def test_pack_x_slots_keeps_same_side_copies_two_ranks_apart():
+    """Copies that share a tilt side must not share a neighbouring rank.
+
+    A plain shuffle put a four-apart pair on adjacent ranks; both then panned
+    toward each other and converged to a 17-bit pair mid-clip.
+    """
+    for seed in (4242, 734121, 31337, 9001, 17):
+        slots = pack_x_slots(seed, 10)
+        assert sorted(slots) == list(range(1, 11))
+        assert sorted(slots.values()) == list(range(10))
+        for a in range(1, 11):
+            for b in range(a + 2, 11, 2):
+                assert abs(slots[a] - slots[b]) >= 2, (seed, a, b, slots)
+
+
 def test_slot_draws_start_order_from_the_slot_not_the_seed():
     """Ten copies on slots must come out in slot order whatever their seeds do."""
     slots = pack_x_slots(9001, 10)

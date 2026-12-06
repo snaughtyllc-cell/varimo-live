@@ -123,9 +123,8 @@ def test_token_reaches_non_hq_routes_and_tools(live):
     report = json.loads(_call(server, "score_source", source_id=source_id))
     assert report["weakest_peer_bits"] == 16
     assert report["floor_target"] == FLOOR_BITS
-    # 16 is under the 18 floor, so the pack needs one retry.
-    assert report["ship"] is False
-    assert [r["index"] for r in report["retry"]] == [2]
+    assert report["ship"] is True  # 16 clears the 15 pass line
+    assert report["retry"] == []
 
 
 def test_confirm_gate_above_twenty(live):

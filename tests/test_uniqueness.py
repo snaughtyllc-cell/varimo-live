@@ -18,53 +18,52 @@ def _tiny_mp4(path, *, color="black", extra_vf=None, lavfi=None):
 def test_bits_from_ssim_math():
     assert uniqueness.bits_from_ssim(1.0) == 0
     assert uniqueness.bits_from_ssim(0.0) == 64
-    # TikFusion floor ≈ 18 bits. Fast vs-source gate is 24 (medium 20-pack headroom).
-    # Local uniqueness only — not a platform verdict.
-    assert uniqueness.bits_from_ssim(1.0 - 18 / 64) == 18
+    # TikFusion floor ≈ 18. Retuned 2026-12-06 to 15 once trim stopped scoring
+    # itself: local uniqueness only, not a platform verdict.
+    assert uniqueness.bits_from_ssim(1.0 - 15 / 64) == 15
     assert uniqueness.bits_from_ssim(1.0 - uniqueness.TARGET_BITS / 64) == uniqueness.TARGET_BITS
-    assert uniqueness.TARGET_BITS == 18
+    assert uniqueness.TARGET_BITS == 15
     assert uniqueness.DEFAULT_TARGET == uniqueness.TARGET_BITS / 64
-    assert uniqueness.FLOOR_BITS == 15
-    assert uniqueness.MEAN_FLOOR_BITS == 19
+    assert uniqueness.FLOOR_BITS == 12
+    assert uniqueness.MEAN_FLOOR_BITS == 16
     assert uniqueness.DEFAULT_FLOOR == uniqueness.FLOOR_BITS / 64
     # Sibling floor matches vs-source.
-    assert uniqueness.MIN_PEER_BITS == 18
+    assert uniqueness.MIN_PEER_BITS == 15
     assert uniqueness.DEFAULT_PEER == uniqueness.MIN_PEER_BITS
     assert uniqueness.MAX_PASSES == 3
 
 
 def test_fast_gate_fits_medium_talking_head_headroom():
-    """Pass is 18 bits on the WEAKEST position. 24 was a mean target and no copy
-    in the shipped ten-pack reaches it at its weakest instant (median 21)."""
-    assert uniqueness.TARGET_BITS == 18
-    assert uniqueness.FLOOR_BITS == 15
+    """Pass is 15 bits on the WEAKEST position, on the trim-aligned scale."""
+    assert uniqueness.TARGET_BITS == 15
+    assert uniqueness.FLOOR_BITS == 12
     assert uniqueness.FLOOR_BITS < uniqueness.TARGET_BITS
     assert uniqueness.MEAN_FLOOR_BITS > uniqueness.TARGET_BITS
 
 
 def test_status_for_bits_two_line_floor():
-    """Weakest-position line 18; 15–17 only ships over a healthy mean (profile)."""
-    assert uniqueness.status_for_bits(18, target=uniqueness.DEFAULT_TARGET) == "ok"
-    assert uniqueness.status_for_bits(17, target=uniqueness.DEFAULT_TARGET) == "below_target"
-    assert uniqueness.status_for_bits(15, target=uniqueness.DEFAULT_TARGET) == "below_target"
-    assert uniqueness.status_for_bits(14, target=uniqueness.DEFAULT_TARGET) == "below_floor"
+    """Weakest-position line 15; 12–14 only ships over a healthy mean (profile)."""
+    assert uniqueness.status_for_bits(15, target=uniqueness.DEFAULT_TARGET) == "ok"
+    assert uniqueness.status_for_bits(14, target=uniqueness.DEFAULT_TARGET) == "below_target"
+    assert uniqueness.status_for_bits(12, target=uniqueness.DEFAULT_TARGET) == "below_target"
+    assert uniqueness.status_for_bits(11, target=uniqueness.DEFAULT_TARGET) == "below_floor"
     assert uniqueness.status_for_bits(0, target=uniqueness.DEFAULT_TARGET) == "below_floor"
     assert uniqueness.status_for_bits(None, target=uniqueness.DEFAULT_TARGET) == "unknown"
 
 
 def test_status_for_profile_gates_on_the_weakest_position():
-    # 18 is the pass line and it applies to the worst instant, not the mean.
-    assert uniqueness.status_for_profile(18, 30, target=uniqueness.DEFAULT_TARGET) == "ok"
-    assert uniqueness.status_for_profile(17, 30, target=uniqueness.DEFAULT_TARGET) == "below_target"
+    # 15 is the pass line and it applies to the worst instant, not the mean.
+    assert uniqueness.status_for_profile(15, 30, target=uniqueness.DEFAULT_TARGET) == "ok"
+    assert uniqueness.status_for_profile(14, 30, target=uniqueness.DEFAULT_TARGET) == "below_target"
     # One soft instant ships while the mean stays healthy.
-    assert uniqueness.status_for_profile(15, 25, target=uniqueness.DEFAULT_TARGET) == "below_target"
+    assert uniqueness.status_for_profile(12, 22, target=uniqueness.DEFAULT_TARGET) == "below_target"
     # A soft instant over a weak mean is not healthy enough — fail.
-    assert uniqueness.status_for_profile(15, 18, target=uniqueness.DEFAULT_TARGET) == "below_floor"
-    # Under 15 anywhere is a hard miss.
-    assert uniqueness.status_for_profile(14, 30, target=uniqueness.DEFAULT_TARGET) == "below_floor"
+    assert uniqueness.status_for_profile(12, 15, target=uniqueness.DEFAULT_TARGET) == "below_floor"
+    # Under 12 anywhere is a hard miss.
+    assert uniqueness.status_for_profile(11, 30, target=uniqueness.DEFAULT_TARGET) == "below_floor"
     # No mean at all (legacy / injected score) falls back to the single value.
-    assert uniqueness.status_for_profile(12, None, target=uniqueness.DEFAULT_TARGET) == "below_floor"
-    assert uniqueness.status_for_profile(16, None, target=uniqueness.DEFAULT_TARGET) == "below_target"
+    assert uniqueness.status_for_profile(9, None, target=uniqueness.DEFAULT_TARGET) == "below_floor"
+    assert uniqueness.status_for_profile(13, None, target=uniqueness.DEFAULT_TARGET) == "below_target"
     assert uniqueness.status_for_profile(None, 40, target=uniqueness.DEFAULT_TARGET) == "unknown"
     assert uniqueness.status_for_profile(10, 10, target=None) == "ok"
 

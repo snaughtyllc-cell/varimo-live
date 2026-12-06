@@ -86,7 +86,7 @@ def test_escalates_to_strong_when_light_below_target(monkeypatch, tmp_path):
 
     scores = iter([
         _ok_score(0.1, bits=6, status="below_target"),
-        _ok_score(0.2, bits=12, status="below_target"),
+        _ok_score(0.2, bits=10, status="below_target"),
         _ok_score(0.5, bits=32, status="ok"),
     ])
     monkeypatch.setattr(
@@ -219,7 +219,7 @@ def test_escalate_look_fail_keeps_medium(monkeypatch, tmp_path):
     monkeypatch.setattr(
         pipeline.uniqueness, "score_uniqueness",
         lambda src_path, variant_path, target=None: _ok_score(
-            16 / 64, bits=16, status="below_target",
+            14 / 64, bits=14, status="below_target",
         ),
     )
     cfg = _cfg(tmp_path, uniq_strengths=[1.0], allow_creative_escalate=True)
@@ -230,16 +230,16 @@ def test_escalate_look_fail_keeps_medium(monkeypatch, tmp_path):
     assert record.look_status == "ok"
     assert record.uniqueness_status == "below_target"
     assert record.status == "ok"
-    assert record.uniqueness == 16 / 64
+    assert record.uniqueness == 14 / 64
 
 
 def test_stays_below_target_when_escalate_disabled(monkeypatch, tmp_path):
-    """Advanced off: 19–23 bits ship without a strong pass. Product Fast still hunts 24."""
+    """Advanced off: 12–14 bits ship without a strong pass. Product Fast still hunts 15."""
     _stub_common(monkeypatch)
     monkeypatch.setattr(
         pipeline.uniqueness, "score_uniqueness",
         lambda src_path, variant_path, target=None: _ok_score(
-            16 / 64, bits=16, status="below_target",
+            13 / 64, bits=13, status="below_target",
         ),
     )
     cfg = _cfg(tmp_path, uniq_strengths=[1.0], allow_creative_escalate=False)
@@ -251,16 +251,16 @@ def test_stays_below_target_when_escalate_disabled(monkeypatch, tmp_path):
     assert record.status == "ok"
 
 
-def test_twenty_bits_on_first_pass_still_escalates(monkeypatch, tmp_path):
-    """19-bit floor is not a first-pass shortcut. 20 bits still hunts 24 via strong."""
+def test_sixteen_bits_on_first_pass_still_pushes(monkeypatch, tmp_path):
+    """A near-target miss is not a shortcut: 10 bits still climbs via the raise."""
     _stub_common(monkeypatch)
     n = {"scores": 0}
 
     def fake_score(src_path, variant_path, target=None):
         n["scores"] += 1
         if n["scores"] == 1:
-            return _ok_score(16 / 64, bits=16, status="below_target")
-        return _ok_score(18 / 64, bits=18, status="ok")
+            return _ok_score(12 / 64, bits=12, status="below_target")
+        return _ok_score(15 / 64, bits=15, status="ok")
 
     monkeypatch.setattr(pipeline.uniqueness, "score_uniqueness", fake_score)
     cfg = _cfg(tmp_path, allow_creative_escalate=True)
@@ -274,7 +274,7 @@ def test_twenty_bits_on_first_pass_still_escalates(monkeypatch, tmp_path):
     assert record.params["video"]["keystone_a"] == 0.04
     assert record.uniqueness_status == "ok"
     assert record.status == "ok"
-    assert record.uniqueness == 18 / 64
+    assert record.uniqueness == 15 / 64
 
 
 def test_bottom_tilt_raise_keeps_the_same_side(monkeypatch, tmp_path):
@@ -306,8 +306,8 @@ def test_bottom_tilt_raise_keeps_the_same_side(monkeypatch, tmp_path):
     def fake_score(src_path, variant_path, target=None):
         n["scores"] += 1
         if n["scores"] == 1:
-            return _ok_score(17 / 64, bits=17, status="below_target")
-        return _ok_score(18 / 64, bits=18, status="ok")
+            return _ok_score(12 / 64, bits=12, status="below_target")
+        return _ok_score(15 / 64, bits=15, status="ok")
 
     monkeypatch.setattr(pipeline.uniqueness, "score_uniqueness", fake_score)
     manifest = pipeline.run(_cfg(tmp_path, uniq_strengths=[1.0], allow_creative_escalate=True))
@@ -318,16 +318,16 @@ def test_bottom_tilt_raise_keeps_the_same_side(monkeypatch, tmp_path):
     assert record.escalated is False
 
 
-def test_nineteen_after_escalate_ships(monkeypatch, tmp_path):
-    """Only after the 24-bit hunt: 19 bits (~30%) still ships as below_target."""
+def test_twelve_after_escalate_ships(monkeypatch, tmp_path):
+    """Only after the 15-bit hunt: 12 bits still ships as below_target, not fail."""
     _stub_common(monkeypatch)
     n = {"scores": 0}
 
     def fake_score(src_path, variant_path, target=None):
         n["scores"] += 1
         if n["scores"] == 1:
-            return _ok_score(16 / 64, bits=16, status="below_target")
-        return _ok_score(16 / 64, bits=16, status="below_target")
+            return _ok_score(12 / 64, bits=12, status="below_target")
+        return _ok_score(12 / 64, bits=12, status="below_target")
 
     monkeypatch.setattr(pipeline.uniqueness, "score_uniqueness", fake_score)
     cfg = _cfg(tmp_path, allow_creative_escalate=True)
@@ -340,16 +340,16 @@ def test_nineteen_after_escalate_ships(monkeypatch, tmp_path):
     assert record.quality.get("keystone_escalated") is False
     assert record.uniqueness_status == "below_target"
     assert record.status == "ok"
-    assert record.uniqueness == 16 / 64
+    assert record.uniqueness == 12 / 64
 
 
 def test_below_floor_does_not_ship_as_ok(monkeypatch, tmp_path):
-    """Under 19 bits (~30%) is uniqueness_fail — not a Drive/gallery ready file."""
+    """Under 12 bits is uniqueness_fail — not a Drive/gallery ready file."""
     _stub_common(monkeypatch)
     monkeypatch.setattr(
         pipeline.uniqueness, "score_uniqueness",
         lambda src_path, variant_path, target=None: _ok_score(
-            12 / 64, bits=12, status="below_floor",
+            11 / 64, bits=11, status="below_floor",
         ),
     )
     cfg = _cfg(tmp_path, uniq_strengths=[1.0], allow_creative_escalate=False)
@@ -360,12 +360,12 @@ def test_below_floor_does_not_ship_as_ok(monkeypatch, tmp_path):
 
 
 def test_nineteen_bits_still_ships_as_ok(monkeypatch, tmp_path):
-    """19 bits (~30% UI) after the hunt (or with escalate off) is still a Drive file."""
+    """13 bits after the hunt (or with escalate off) is still a Drive file."""
     _stub_common(monkeypatch)
     monkeypatch.setattr(
         pipeline.uniqueness, "score_uniqueness",
         lambda src_path, variant_path, target=None: _ok_score(
-            16 / 64, bits=16, status="below_target",
+            13 / 64, bits=13, status="below_target",
         ),
     )
     cfg = _cfg(tmp_path, uniq_strengths=[1.0], allow_creative_escalate=False)
@@ -373,7 +373,7 @@ def test_nineteen_bits_still_ships_as_ok(monkeypatch, tmp_path):
     record = manifest.variants[0]
     assert record.uniqueness_status == "below_target"
     assert record.status == "ok"
-    assert record.uniqueness == 16 / 64
+    assert record.uniqueness == 13 / 64
 
 
 def test_look_first_one_encode_no_escalate(monkeypatch, tmp_path):

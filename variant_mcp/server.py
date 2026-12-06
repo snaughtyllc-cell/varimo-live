@@ -14,7 +14,7 @@ from mcp.server.mcpserver import MCPServer
 
 from .client import Api, ApiError
 
-FLOOR_BITS = 18  # Meta's observed floor; the engine's own gate is 24.
+from variant_maker.uniqueness import TARGET_BITS as FLOOR_BITS  # engine pass line, one number
 CONFIRM_OVER = 20
 _TOKEN_ENV = "VARIANT_MCP_CONFIRM"
 

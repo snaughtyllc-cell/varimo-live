@@ -37,23 +37,28 @@ METRIC_VERSION = "ssim_bits_v1"
 # Local uniqueness gate only — not a platform verdict.
 # The gate reads the WEAKEST position, so these are weakest-position numbers,
 # not means. 24 was a mean target and no copy in the shipped ten-pack reaches it
-# at its weakest instant; the same pack's weakest-position median is 21.
-# 18 is the pass line: it is TikFusion's own floor and still a real gap.
-TARGET_BITS = 18
-DEFAULT_TARGET = TARGET_BITS / 64.0  # 18/64 = 0.28125
-# Not a skip-escalate shortcut. Hunt 18 first (medium, then one strong).
-# Only *after* that hunt: 15 bits at one position still ships as below_target,
-# but only when the MEAN holds 19 (i.e. one soft instant, everything else 20+).
-# Below 15, or a healthy minimum over a weak mean, is below the floor.
-FLOOR_BITS = 15
-DEFAULT_FLOOR = FLOOR_BITS / 64.0  # 15/64 ≈ 0.234 → 23% UI
-# Mean required before a 15–17 minimum may ship: everything else must be healthy.
-MEAN_FLOOR_BITS = 19
-# Same-batch peer floor, also on the weakest position. Kept at 18, not dropped
-# to TikFusion's 15: the A/B on 2026-12-02 showed the fixed draw clears 18 on
-# 42 of 45 pairs with a 22 median, so 15 was leaving usable margin unused. The
-# mean floor stays as the one-soft-instant safety valve.
-MIN_PEER_BITS = 18
+# at its weakest instant.
+# RETUNED 2026-12-06: the scorer used to sample a trimmed copy ~1.8x its trim too
+# late, so trim was paid as distinctness. Fixing the map moved a shipped, healthy
+# 45-pair pack from worst 14 / median 23 to worst 11 / median 19 on the same
+# files — ~4 bits of fiction, not a quality drop. Every constant here was tuned
+# on the inflated ruler, so they come down with it.
+# 15 is the target: it is also TikFusion's own floor, so it stays the bar.
+TARGET_BITS = 15
+DEFAULT_TARGET = TARGET_BITS / 64.0  # 15/64 ≈ 0.234
+# Hunt 15 first (medium, then one strong). Only *after* that hunt: 12 bits at one
+# position still ships as below_target, but only when the MEAN holds 16 (one soft
+# instant, everything else healthy). Below 12, or a healthy minimum over a weak
+# mean, is below the floor. 12 not 15: a plain re-encode alone scores 1–3 bits,
+# so a 15 floor would fail already-good copies and burn a regeneration loop.
+FLOOR_BITS = 12
+DEFAULT_FLOOR = FLOOR_BITS / 64.0  # 12/64 ≈ 0.188
+# Mean required before a 12–14 minimum may ship: everything else must be healthy.
+MEAN_FLOOR_BITS = 16
+# Same-batch peer floor, on the same weakest position. Lowered with the target:
+# the retimed historical pack measured worst 11 / p10 14 with the fixed map, so
+# 18 would have called a third of its pairs twinned.
+MIN_PEER_BITS = 15
 DEFAULT_PEER = MIN_PEER_BITS  # alias
 MAX_PASSES = 3
 # 25/50/75 are the points a platform is most likely to sample; 15/85 are the
@@ -99,7 +104,7 @@ def bits_from_ssim(mean_ssim: float) -> int:
 
 
 def status_for_bits(bits: int | None, *, target: float | None) -> str:
-    """Pass line is ``target`` (24 bits). After the hunt, FLOOR_BITS (19) still ships."""
+    """Pass line is ``target``. After the hunt, FLOOR_BITS still ships as a soft miss."""
     if bits is None:
         return "unknown"
     if target is None:

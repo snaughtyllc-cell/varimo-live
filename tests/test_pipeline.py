@@ -20,12 +20,12 @@ def test_default_uniqueness_target_is_18_bits_at_the_weakest_position():
     medium encode then escalate — five-step bisection is how a 720 Fast 20
     hit executionTimeout.
     """
-    assert TARGET_BITS == 18
+    assert TARGET_BITS == 15
     assert pipeline.DEFAULT_UNIQUENESS_TARGET == DEFAULT_TARGET
-    assert pipeline.DEFAULT_UNIQUENESS_TARGET == 18 / 64
-    assert FLOOR_BITS == 15
+    assert pipeline.DEFAULT_UNIQUENESS_TARGET == 15 / 64
+    assert FLOOR_BITS == 12
     assert pipeline.DEFAULT_MIN_BITS_VS_PEERS == MIN_PEER_BITS
-    assert pipeline.DEFAULT_MIN_BITS_VS_PEERS == 18
+    assert pipeline.DEFAULT_MIN_BITS_VS_PEERS == 15
     assert pipeline.FAST_TUNE_MAX_ITERS == 1
     assert pipeline.use_face_protect("fast") is False
     assert pipeline.use_face_protect("hq") is True

@@ -193,3 +193,58 @@ def test_invalid_probe_duration_unknown(monkeypatch):
         _tiny_mp4(a)
         r = uniqueness.score_uniqueness(a, a)
     assert r["uniqueness"] is None and r["uniqueness_status"] == "unknown"
+
+
+def test_trim_does_not_shift_the_compared_frame():
+    """A trimmed copy must be sampled at the source moment it actually shows.
+
+    Regression 2026-12-06: the seek map used the *variant's own* duration on both
+    sides, so at 10% of a 25s clip the variant was sampled ~1.8x trim too late.
+    A pure trim then scored ~30 bits of distinctness it had not earned.
+    """
+    src = 20.0
+    variant = src - 1.0 - 1.0          # trim_s 1s, trim_end_s 1s, speed 1
+    params = {"trim_s": 1.0, "trim_end_s": 1.0, "speed": 1.0}
+
+    source_dur = uniqueness._source_duration(variant, params)
+    assert source_dur == src
+
+    anchor = 0.10 * source_dur
+    assert uniqueness._seek_time(anchor, src, None) == anchor
+    assert uniqueness._seek_time(anchor, variant, params) == anchor - 1.0
+
+
+def test_speed_is_undone_when_mapping_back_to_the_source():
+    params = {"trim_s": 0.5, "speed": 2.0}
+    # Variant plays 2x, so source time 1.0s sits at 0.25s in the variant.
+    assert uniqueness._seek_time(1.0, 4.0, params) == 0.25
+
+
+def test_seek_clamps_inside_the_variant():
+    params = {"trim_s": 2.0}
+    # Source time before the trim maps before the file's start, clamped to 0.
+    assert uniqueness._seek_time(0.5, 5.0, params) == 0.0
+    assert uniqueness._seek_time(99.0, 5.0, params) == 4.98
+
+
+def test_trim_no_longer_adds_distinctness():
+    """A pure trim must score about the same as a plain re-encode.
+
+    Regression 2026-12-06: the old seek map sampled the trimmed copy ~1.8x trim
+    late, so the trim itself manufactured bits. Measure against the codec noise
+    floor (same clip simply re-encoded) instead of an absolute number.
+    """
+    src = os.path.join(tempfile.mkdtemp(), "src.mp4")
+    plain = os.path.join(os.path.dirname(src), "plain.mp4")
+    var = os.path.join(os.path.dirname(src), "var.mp4")
+    _tiny_mp4(src, lavfi="testsrc2=s=64x64:d=6")
+    for out, vf in ((plain, None), (var, "trim=start=0.2:end=5.8,setpts=PTS-STARTPTS")):
+        cmd = ["ffmpeg", "-y", "-v", "error", "-i", src]
+        if vf:
+            cmd += ["-vf", vf]
+        cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p", out]
+        subprocess.run(cmd, check=True, capture_output=True)
+
+    noise = uniqueness.bits_vs(src, plain, params_b={"video": {"trim_s": 0.0}})
+    trimmed = uniqueness.bits_vs(src, var, params_b={"video": {"trim_s": 0.2}})
+    assert trimmed <= noise + 3, (noise, trimmed)

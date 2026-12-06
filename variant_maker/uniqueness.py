@@ -220,23 +220,41 @@ def _ssim_pair(ref_path: str, dist_path: str) -> float:
     return float(match.group(1))
 
 
-def _source_time(frac: float, duration: float, video: dict | None) -> float:
-    """Variant playback time → matching timestamp in the *source* timeline.
-
-    Trim and speed shift content; sampling both files at plain duration fractions
-    compared different moments and inflated distance. Map back through trim and
-    speed (clamped to the kept span) so alignment is content, not duration.
-    """
+def _trim(video: dict | None) -> tuple[float, float]:
     v = video or {}
-    t = frac * duration
-    speed = float(v.get("speed") or 1.0)
     try:
         start = max(0.0, float(v.get("trim_s") or 0.0))
+    except (TypeError, ValueError):
+        start = 0.0
+    try:
         end = max(0.0, float(v.get("trim_end_s") or 0.0))
     except (TypeError, ValueError):
-        start = end = 0.0
-    kept = max(0.1, duration - start - end)
-    return min(duration - 0.02, max(start, start + min(kept, t * speed)))
+        end = 0.0
+    return start, end
+
+
+def _source_duration(variant_duration: float, video: dict | None) -> float:
+    """Restore a variant's duration to the source timeline.
+
+    ``variant_duration`` is already the trimmed length, so trims are ADDED back
+    (subtracting them was the 2026-12-06 regression). Speed stretches it back.
+    """
+    start, end = _trim(video)
+    speed = float((video or {}).get("speed") or 1.0)
+    return max(0.1, (variant_duration + start + end) * speed)
+
+
+def _seek_time(t: float, duration: float, video: dict | None) -> float:
+    """Source timestamp ``t`` → the timestamp the file must be seeked at.
+
+    Both sides seek by source time; a trimmed/retimed variant maps back through
+    its start trim and speed, then clamps inside its own length.
+    """
+    if not video:
+        return min(max(0.0, t), max(0.0, duration - 0.02))
+    start, _ = _trim(video)
+    speed = float(video.get("speed") or 1.0)
+    return min(max(0.0, (max(0.0, t) - start) / speed), duration - 0.02)
 
 
 def ssim_profile(
@@ -252,9 +270,10 @@ def ssim_profile(
     14 of 45 peer pairs cleared 24 on the mean while dipping under 24 at one
     position (worst 18).
 
-    ``params_a`` / ``params_b`` are the caller's ``{"video": ...}`` draws. When
-    absent (peer files from an older run) that side falls back to duration
-    fractions — same behaviour as before, still conservative.
+    ``params_a`` / ``params_b`` are the caller's ``{"video": ...}`` draws. Both
+    sides are sampled on the source timeline and mapped into their own file, so a
+    trim or retime is compared content-to-content instead of duration-fraction
+    to duration-fraction. Without params both sides are the same file already.
     """
     from .probe import probe
 
@@ -264,13 +283,17 @@ def ssim_profile(
     dur_b = _probe_duration(path_b)
     va = (params_a or {}).get("video") if params_a else None
     vb = (params_b or {}).get("video") if params_b else None
+    # Both sides are sampled on the SOURCE timeline, then mapped into their own
+    # file. The longer side is the source; a trimmed copy is shorter.
+    span = max(dur_a, _source_duration(dur_b, vb)) if va or vb else dur_a
     with tempfile.TemporaryDirectory(prefix="vm-ssim-") as tmp:
         scores: list[float] = []
         for i, frac in enumerate(FRAME_FRACS):
             fa = os.path.join(tmp, f"a_{i}.png")
             fb = os.path.join(tmp, f"b_{i}.png")
-            ta = _source_time(frac, dur_a, va)
-            tb = _source_time(frac, dur_b, vb)
+            anchor = frac * span
+            ta = _seek_time(anchor, dur_a, va)
+            tb = _seek_time(anchor, dur_b, vb)
             _extract_frame(path_a, ta, fa, canvas=canvas)
             _extract_frame(path_b, tb, fb, canvas=canvas)
             scores.append(_ssim_pair(fa, fb))

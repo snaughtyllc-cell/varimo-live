@@ -211,6 +211,27 @@ def test_checkout_mints_and_records_the_subscription(hooked):
     assert lic is not None and lic.max_seats == 5
 
 
+def test_the_checkout_receipt_returns_the_key(hooked):
+    client, _, _ = hooked
+    _event(client, "checkout.session.completed", _checkout(id="cs_test_1"))
+    resp = client.get("/api/licence/receipt/cs_test_1")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["key"].startswith("vrm_") and body["max_seats"] == 5
+
+
+def test_an_unknown_receipt_is_404(hooked):
+    client, _, _ = hooked
+    assert client.get("/api/licence/receipt/cs_nope").status_code == 404
+
+
+def test_the_receipt_needs_no_admin_token(hooked):
+    client, _, _ = hooked
+    _event(client, "checkout.session.completed", _checkout(id="cs_test_2"))
+    assert client.get("/api/licence/receipt/cs_test_2",
+                      headers={"X-Admin-Token": ""}).status_code == 200
+
+
 def test_an_unknown_price_issues_nothing(hooked):
     client, mod, _ = hooked
     resp = _event(client, "checkout.session.completed", _checkout(

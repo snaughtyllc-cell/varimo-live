@@ -32,6 +32,21 @@ def _issue(tmp_path, seats=2):
     )
 
 
+def test_a_receipt_shows_the_key_without_a_session(tmp_path):
+    client, _ = _client(tmp_path)
+    lic = _issue(tmp_path)
+    lic.stripe_session_id = "cs_live_x"
+    LicenceStore(f"{tmp_path}/licences.json").put(lic)
+    resp = client.get("/api/licence/receipt/cs_live_x")
+    assert resp.status_code == 200
+    assert resp.json()["key"] == lic.key
+
+
+def test_an_unknown_receipt_is_404(tmp_path):
+    client, _ = _client(tmp_path)
+    assert client.get("/api/licence/receipt/cs_nope").status_code == 404
+
+
 def test_activate_then_renew_returns_a_verifiable_lease(tmp_path):
     client, root = _client(tmp_path)
     lic = _issue(root)

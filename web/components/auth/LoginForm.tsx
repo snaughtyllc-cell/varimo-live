@@ -1,7 +1,8 @@
 "use client";
 import { FormEvent, useEffect, useState, type CSSProperties } from "react";
 import Link from "next/link";
-import { getBillingCheckoutSession, passwordLogin } from "@/lib/api";
+import { getBillingCheckoutSession, getLicenceReceipt, passwordLogin } from "@/lib/api";
+import type { LicenceReceipt } from "@/lib/types";
 
 const fieldStyle: CSSProperties = {
   width: "100%",
@@ -30,21 +31,54 @@ export function LoginForm({
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [licence, setLicence] = useState<LicenceReceipt | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [receiptWaited, setReceiptWaited] = useState(false);
   const afterPay = paid || Boolean(sessionId);
 
   useEffect(() => {
-    if (!sessionId || emailPrefill) return;
+    if (!sessionId) return;
     let cancelled = false;
-    getBillingCheckoutSession(sessionId)
-      .then((session) => {
-        if (cancelled || !session.email) return;
-        setEmail(session.email);
-      })
-      .catch(() => {});
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (!emailPrefill) {
+      getBillingCheckoutSession(sessionId)
+        .then((session) => {
+          if (cancelled || !session.email) return;
+          setEmail(session.email);
+        })
+        .catch(() => {});
+    }
+    // The webhook can land after the redirect; give it a few tries before
+    // telling the buyer to wait rather than showing an error.
+    let tries = 0;
+    const poll = () => {
+      getLicenceReceipt(sessionId)
+        .then((row) => {
+          if (cancelled) return;
+          setLicence(row);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          if (++tries >= 8) setReceiptWaited(true);
+          else timer = setTimeout(poll, 2000);
+        });
+    };
+    poll();
     return () => {
       cancelled = true;
+      if (timer) clearTimeout(timer);
     };
   }, [sessionId, emailPrefill]);
+
+  async function copyKey() {
+    if (!licence) return;
+    try {
+      await navigator.clipboard.writeText(licence.key);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  }
 
   const oauthMessage =
     oauthError === "not_invited"
@@ -82,6 +116,39 @@ export function LoginForm({
           </Link>
         )}
       </p>
+      {licence && (
+        <div
+          style={{
+            fontSize: 13,
+            background: "#f0f7f4",
+            border: "1px solid #c3ddd2",
+            borderRadius: 10,
+            padding: "12px 14px",
+            marginBottom: 16,
+            lineHeight: 1.5,
+          }}
+        >
+          <strong style={{ display: "block", marginBottom: 4 }}>Your licence key</strong>
+          <code style={{ fontSize: 12, wordBreak: "break-all" }}>{licence.key}</code>
+          <div style={{ display: "flex", gap: 10, marginTop: 8, alignItems: "center" }}>
+            <button
+              type="button"
+              onClick={copyKey}
+              style={{ background: "#172124", color: "#fff", border: "none", borderRadius: 8, padding: "6px 10px", fontSize: 12, fontWeight: 700, cursor: "pointer" }}
+            >
+              {copied ? "Copied" : "Copy key"}
+            </button>
+            <span style={{ color: "var(--color-muted)", fontSize: 12 }}>
+              Paste it into the app under Activation. {licence.max_seats === 1 ? "One Mac." : `Up to ${licence.max_seats} Macs.`}
+            </span>
+          </div>
+        </div>
+      )}
+      {!licence && receiptWaited && (
+        <p style={{ fontSize: 12, color: "var(--color-muted)", margin: "0 0 16px" }}>
+          Your key is still being issued. Finish signing in, then reload this page to see it.
+        </p>
+      )}
       {message && (
         <div
           role="alert"

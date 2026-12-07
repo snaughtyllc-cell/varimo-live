@@ -24,6 +24,7 @@ PUBLIC_API_PATHS = frozenset({
     "/api/billing/webhook",
     # The desktop app activates before it has any account session.
     "/api/licence/pubkey",
+    "/api/licence/receipt",
     "/api/licence/activate",
     "/api/licence/renew",
     "/api/licence/status",

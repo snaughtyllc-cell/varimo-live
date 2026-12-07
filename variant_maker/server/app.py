@@ -1388,7 +1388,11 @@ def create_app(
             user = tenants.get_user(sess["email"]) if sess else None
             if user is None or not user.workspace_id:
                 user = None
-            protected = path.startswith("/api/") and path not in PUBLIC_API_PATHS
+            # Exact routes, plus the public prefix for parameterised ones such
+            # as /api/licence/receipt/<id>. A bare prefix would expose siblings.
+            protected = path.startswith("/api/") and not any(
+                path == route or path.startswith(route + "/") for route in PUBLIC_API_PATHS
+            )
             if protected and user is None:
                 return JSONResponse({"detail": "login required"}, status_code=401)
             if user is not None:

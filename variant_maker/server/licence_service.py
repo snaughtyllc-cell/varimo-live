@@ -235,6 +235,20 @@ def issue(body: IssueIn) -> dict[str, Any]:
             "paid_through": lic.paid_through}
 
 
+@app.get("/api/licence/receipt/{session_id}")
+def receipt(session_id: str) -> dict[str, Any]:
+    """Show the buyer their key from the unguessable Stripe receipt.
+
+    Deliberately returns the key itself: the session id is the secret, and the
+    buyer has no account at this point. Lookup is by session, never by email,
+    so knowing somebody's address does not reveal their key.
+    """
+    lic = store.by_session(session_id)
+    if lic is None:
+        raise HTTPException(status_code=404, detail="checkout session not found")
+    return {"key": lic.key, "plan": lic.plan, "max_seats": lic.max_seats}
+
+
 @app.get("/api/licence/key/{licence_id}", dependencies=[Depends(_admin)])
 def key_detail(licence_id: str) -> dict[str, Any]:
     lic = store.get(licence_id)
@@ -349,6 +363,7 @@ async def stripe_webhook(request: Request) -> JSONResponse:
         lic.stripe_subscription_id = str(
             payload.get("subscription") or lic.stripe_subscription_id
         )
+        lic.stripe_session_id = str(payload.get("id") or lic.stripe_session_id)
         store.put(lic)
         return JSONResponse({"received": True, "action": "issued"})
 

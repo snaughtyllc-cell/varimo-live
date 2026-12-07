@@ -80,6 +80,9 @@ class Licence:
     # a Subscription object carries no email at all.
     stripe_customer_id: str = ""
     stripe_subscription_id: str = ""
+    # The checkout receipt the buyer lands back on; the only way to show them
+    # the key before they have any account.
+    stripe_session_id: str = ""
 
     def live_seat(self, iid: str) -> Seat | None:
         for seat in self.seats:
@@ -168,6 +171,7 @@ class LicenceStore:
             reset_window=[float(x) for x in raw.get("reset_window") or []],
             stripe_customer_id=str(raw.get("stripe_customer_id") or ""),
             stripe_subscription_id=str(raw.get("stripe_subscription_id") or ""),
+            stripe_session_id=str(raw.get("stripe_session_id") or ""),
         )
 
     def get(self, key: str) -> Licence | None:
@@ -191,6 +195,18 @@ class LicenceStore:
         for key, raw in rows:
             lic = self._parse(raw, key)
             if lic is not None and lic.stripe_subscription_id == sub:
+                return lic
+        return None
+
+    def by_session(self, session_id: str) -> Licence | None:
+        sid = session_id.strip()
+        if not sid:
+            return None
+        with self._lock:
+            rows = list(self._load()["licences"].items())
+        for key, raw in rows:
+            lic = self._parse(raw, key)
+            if lic is not None and lic.stripe_session_id == sid:
                 return lic
         return None
 

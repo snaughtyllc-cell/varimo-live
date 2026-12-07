@@ -136,6 +136,24 @@ def register_licence_routes(
         store.put(lic)
         return _issued(lic, seat, private_key, now)
 
+    @app.get("/api/licence/receipt/{session_id}")
+    def receipt_route(session_id: str) -> dict[str, Any]:
+        """Hand the buyer their key from the Stripe receipt, no account needed."""
+        if remote:
+            import httpx
+
+            try:
+                resp = httpx.get(f"{remote}/api/licence/receipt/{session_id}", timeout=8.0)
+            except httpx.HTTPError as exc:
+                raise HTTPException(status_code=502, detail="licence service down") from exc
+            if resp.status_code >= 400:
+                raise HTTPException(status_code=resp.status_code, detail="checkout not found")
+            return resp.json()
+        lic = store.by_session(session_id)
+        if lic is None:
+            raise HTTPException(status_code=404, detail="checkout session not found")
+        return {"key": lic.key, "plan": lic.plan, "max_seats": lic.max_seats}
+
     @app.get("/api/licence/seats")
     def list_seats(request: Request) -> dict[str, Any]:
         user = require_user(request)

@@ -356,6 +356,12 @@ export interface BillingCheckoutSession {
   email: string | null;
 }
 
+export interface LicenceReceipt {
+  key: string;
+  plan: string;
+  max_seats: number;
+}
+
 export interface BillingStatus {
   plan: BillingPlan | null;
   status: string;

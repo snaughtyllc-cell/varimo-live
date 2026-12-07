@@ -21,6 +21,7 @@ import {
   InviteKind,
   BillingCheckout,
   BillingCheckoutSession,
+  LicenceReceipt,
   BillingPlans,
   BillingStatus,
   SplitExportDest,
@@ -976,6 +977,10 @@ export const listBillingPlans = () => fetch("/api/billing/plans").then(json<Bill
 export function getBillingCheckoutSession(sessionId: string): Promise<BillingCheckoutSession> {
   return fetch(`/api/billing/checkout-session?session_id=${encodeURIComponent(sessionId)}`)
     .then(json<BillingCheckoutSession>);
+}
+
+export function getLicenceReceipt(sessionId: string): Promise<LicenceReceipt> {
+  return fetch(`/api/licence/receipt/${encodeURIComponent(sessionId)}`).then(json<LicenceReceipt>);
 }
 
 export function startBillingCheckout(email?: string, plan = "agency"): Promise<BillingCheckout> {

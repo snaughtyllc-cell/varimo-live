@@ -51,6 +51,12 @@ def _bundle_env(root: Path) -> dict[str, str]:
     }
 
 
+def lease_key_path(root: Path) -> Path | None:
+    """A bundled build ships its signing key beside the code, never in the data dir."""
+    path = root / "lease-key.pem"
+    return path if path.is_file() else None
+
+
 def check_seat(data_dir: Path, keys_json: str):
     """Verify this Mac's lease. Unlicensed still starts so activation is reachable."""
     from variant_maker.seatclient import SeatClient
@@ -177,7 +183,9 @@ def main() -> None:
             raise SystemExit(f"missing {needed}")
 
     if args.licence:
-        gate = check_seat(data_dir, args.lease_keys)
+        # The .app passes keys in the environment; the flag is for hand runs.
+        keys_json = args.lease_keys or os.environ.get("VARIMO_LEASE_KEYS", "")
+        gate = check_seat(data_dir, keys_json)
         if gate.state == "blocked":
             raise SystemExit(f"Varimo is not activated: {gate.reason}")
         log_line(f"seat: {gate.state} {gate.reason}".strip(), log_dir)
@@ -215,6 +223,7 @@ def main() -> None:
         "VARIANT_AUTH_ADMIN_EMAIL": email,
         SECRET_ENV: secret,
         "VARIMO_SSO_SECRET": sso_secret,
+        **({"VARIMO_LEASE_KEY_PEM": str(key)} if (key := lease_key_path(root)) else {}),
         tokens.ENV_KEYS: json.dumps([{
             "sha256": hashlib.sha256(token_for(data_dir).encode()).hexdigest(),
             "expires_at": time.time() + 90 * 86_400,

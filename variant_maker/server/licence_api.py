@@ -64,9 +64,11 @@ def register_licence_routes(
     *,
     data_dir: str,
     require_user: Callable[[Request], Any],
+    key_path: str | None = None,
 ) -> None:
     store = LicenceStore(f"{data_dir}/licences.json")
-    private_key = load_private_key(f"{data_dir}/lease-key.pem")
+    # The bundled key ships beside the code; the data dir is only the fallback.
+    private_key = load_private_key(key_path or f"{data_dir}/lease-key.pem")
     clock = Clock(f"{data_dir}/lease-clock.json")
 
     @app.get("/api/licence/pubkey")

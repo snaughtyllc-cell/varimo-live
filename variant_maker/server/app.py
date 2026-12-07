@@ -3252,6 +3252,10 @@ def create_app(
         is_admin=is_admin_email,
     )
 
-    register_licence_routes(app, data_dir=data_dir, require_user=_require_user)
+    licence_key = os.environ.get("VARIMO_LEASE_KEY_PEM", "").strip()
+    register_licence_routes(
+        app, data_dir=data_dir, require_user=_require_user,
+        key_path=licence_key or None,
+    )
 
     return app

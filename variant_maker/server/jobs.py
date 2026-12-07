@@ -738,7 +738,9 @@ class JobStore:
         """Write job.json so a Studio restart can restore Gallery + resume a live run."""
         path = self._ws.job_meta_path(job.job_id)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = path + ".tmp"
+        # Unique temp name: two threads persisting the same job raced on a
+        # shared ``.tmp`` and the loser's replace failed with FileNotFoundError.
+        tmp = f"{path}.{uuid.uuid4().hex[:8]}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(_job_to_dict(job), f)
         with self._lock:

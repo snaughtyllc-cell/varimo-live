@@ -120,7 +120,10 @@ def test_verify_accepts_skew_and_rejects_bad_tokens():
         _reject(sign_hq_token(bad, SSO_SECRET), now)
 
     signed = _token(now=now)
-    flipped = signed[:-1] + ("a" if signed[-1] != "a" else "b")
+    # Flip inside the signature. The final base64 char only carries padding
+    # bits, so changing it can decode to the very same 64 bytes.
+    head, _, sig = signed.rpartition(".")
+    flipped = head + "." + ("a" if sig[0] != "a" else "b") + sig[1:]
     _reject(flipped, now)
     _reject(_unsigned(_claims(ADMIN, now=now)), now)
 

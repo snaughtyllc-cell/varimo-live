@@ -76,6 +76,15 @@ def check_seat(data_dir: Path, keys_json: str):
     return client.check()
 
 
+def parent_gone() -> bool:
+    """The wrapper was killed (SIGKILL, crash) and we were reparented to launchd.
+
+    Covers the cases a signal handler cannot: the children are started in their
+    own sessions, so without this they outlive the wrapper and hold port 8000.
+    """
+    return os.getppid() == 1
+
+
 def port_in_use(port: int) -> bool:
     with socket.socket() as s:
         s.settimeout(0.2)
@@ -89,8 +98,12 @@ def find_free_port() -> int:
 
 
 def wait_http(url: str, seconds: float) -> bool:
+    """Wait for the URL. Aborts early on SIGTERM so a quit during startup still
+    reaches ``finally`` and reaps anything already spawned."""
     deadline = time.time() + seconds
     while time.time() < deadline:
+        if STOP or parent_gone():
+            return False
         try:
             if httpx.get(url, timeout=1.0).status_code < 500:
                 return True
@@ -300,10 +313,13 @@ def main() -> None:
         if not args.no_open:
             webbrowser.open(url)
         log_line("Press Ctrl-C to stop.", log_dir)
-        while not STOP and all(proc.poll() is None for proc in procs):
+        while not STOP and not parent_gone() and all(proc.poll() is None for proc in procs):
             time.sleep(1)
         if not STOP:
             log_line("A process exited; see the logs in " + str(log_dir), log_dir)
+            # Non-zero: the wrapper alerts on an unexpected death, so a crash
+            # must not look like a clean quit.
+            raise SystemExit(1)
     finally:
         if args.url_file:
             try:

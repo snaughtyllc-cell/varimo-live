@@ -80,3 +80,19 @@ def test_port_in_use_detects_a_bound_port():
         assert launch.port_in_use(port) is True
         s.close()
         assert launch.port_in_use(port) is False
+
+
+def test_wait_http_gives_up_as_soon_as_stop_is_set(monkeypatch):
+    """A quit during startup must not wait out the health timeout."""
+    monkeypatch.setattr(launch.time, "time", lambda: 0.0)
+    monkeypatch.setattr(launch, "STOP", True)
+    calls = []
+    monkeypatch.setattr(launch, "httpx", type("H", (), {"get": staticmethod(lambda *a, **k: calls.append(1))}))
+    assert launch.wait_http("http://127.0.0.1:1/health", 60) is False
+    assert calls == []
+
+
+def test_wait_http_also_gives_up_when_the_parent_is_gone(monkeypatch):
+    monkeypatch.setattr(launch, "STOP", False)
+    monkeypatch.setattr(launch.os, "getppid", lambda: 1)
+    assert launch.wait_http("http://127.0.0.1:1/health", 60) is False

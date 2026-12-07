@@ -30,6 +30,7 @@ cat > "$contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
+  <key>LSMultipleInstancesProhibited</key><true/>
   <key>VarimoLeaseKeys</key><string>${VARIMO_LEASE_KEYS:-VARIMO_KEYS_PLACEHOLDER}</string>
   <key>VarimoLicenceServer</key><string>${VARIMO_LICENCE_SERVER:-}</string>
 </dict>

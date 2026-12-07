@@ -27,7 +27,14 @@ final class Controller: NSObject, NSApplicationDelegate {
     private let urlFile = FileManager.default.temporaryDirectory
         .appendingPathComponent("varimo-url-\(UUID().uuidString)")
     private var poll: Timer?
+    private var quitting = false
+    private var signalSources: [DispatchSourceSignal] = []
+    private var up = false
     private let repo = resourceRoot()
+    // Fixed at launch: an update installs a new versioned bundle and "Show Logs"
+    // must not follow it to a folder the running copy does not write to.
+    private let logDir = URL(fileURLWithPath: NSHomeDirectory())
+        .appendingPathComponent("Library/Application Support/Varimo/logs")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -39,6 +46,17 @@ final class Controller: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit Varimo", action: #selector(quit), keyEquivalent: "q"))
         statusItem.menu = menu
+
+        for sig in [SIGTERM, SIGINT] {
+            let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            source.setEventHandler { [weak self] in
+                self?.quitting = true
+                self?.shutdownChild()
+                exit(0)
+            }
+            source.resume()
+            signalSources.append(source)
+        }
 
         start()
     }
@@ -71,8 +89,14 @@ final class Controller: NSObject, NSApplicationDelegate {
         p.terminationHandler = { [weak self] proc in
             DispatchQueue.main.async {
                 guard let self, self.process != nil else { return }
+                self.process = nil
+                self.poll?.invalidate()
                 self.statusItem.button?.title = "Varimo: stopped"
-                self.fail("launcher exited (\(proc.terminationStatus)); see logs")
+                if !self.quitting {
+                    self.fail(self.up ? "Varimo stopped unexpectedly; see logs."
+                                      : "Varimo could not start; see logs.",
+                              title: self.up ? "Varimo stopped" : "Varimo could not start")
+                }
             }
         }
         do { try p.run() } catch { fail("could not start: \(error.localizedDescription)"); return }
@@ -83,47 +107,72 @@ final class Controller: NSObject, NSApplicationDelegate {
             if let url = try? String(contentsOf: self.urlFile, encoding: .utf8),
                let parsed = URL(string: url.trimmingCharacters(in: .whitespacesAndNewlines)) {
                 self.poll?.invalidate()
+                self.up = true
                 self.statusItem.button?.title = "Varimo"
                 NSWorkspace.shared.open(parsed)
             }
         }
     }
 
-    private func fail(_ why: String) {
+    private func fail(_ why: String, title: String = "Varimo could not start") {
         statusItem.button?.title = "Varimo: problem"
+        poll?.invalidate()
         let alert = NSAlert()
-        alert.messageText = "Varimo could not start"
+        alert.messageText = title
         alert.informativeText = why
         alert.addButton(withTitle: "Show Logs")
         alert.addButton(withTitle: "Quit")
-        if alert.runModal() == .alertFirstButtonReturn { showLogs() }
-    }
-
-    @objc private func openUI() {
-        if let url = try? String(contentsOf: urlFile, encoding: .utf8),
-           let parsed = URL(string: url.trimmingCharacters(in: .whitespacesAndNewlines)) {
-            NSWorkspace.shared.open(parsed)
+        if alert.runModal() == .alertFirstButtonReturn {
+            showLogs()
+        } else {
+            NSApp.terminate(nil)
         }
     }
 
-    @objc private func showLogs() {
-        let dir = repo.appendingPathComponent(".vmdata/logs")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        NSWorkspace.shared.open(dir)
+    // The URL file holds the single-use login grant, which expires in a minute.
+    // Reopening the plain root uses the session cookie instead.
+    @objc private func openUI() {
+        guard up, let base = try? String(contentsOf: urlFile, encoding: .utf8),
+              var parts = URLComponents(string: base.trimmingCharacters(in: .whitespacesAndNewlines)),
+              parts.scheme == "http", parts.host == "127.0.0.1" else {
+            statusItem.button?.title = "Varimo: starting"
+            return
+        }
+        parts.fragment = nil
+        parts.path = "/"
+        if let root = parts.url { NSWorkspace.shared.open(root) }
     }
 
-    @objc private func quit() { NSApp.terminate(nil) }
+    @objc private func showLogs() {
+        try? FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(logDir)
+    }
 
-    func applicationWillTerminate(_ notification: Notification) {
+    @objc func quit() {
+        quitting = true
+        NSApp.terminate(nil)
+    }
+
+    func shutdownChild() {
         poll?.invalidate()
         guard let p = process, p.isRunning else { return }
+        process = nil  // suppress the termination alert before asking it to stop
         p.terminate()  // SIGTERM; launch.py turns it into an orderly group shutdown.
-        // Give the launcher a bounded moment to reap the API and web server.
-        for _ in 0..<60 where p.isRunning { usleep(100_000) }
+        // Bounded wait: the system kills apps about five seconds after logout or
+        // shutdown, so spend four and a half of them, then SIGKILL.
+        for _ in 0..<45 where p.isRunning { usleep(100_000) }
         if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        quitting = true
+        shutdownChild()
     }
 }
 
+// Install the handlers before anything can block. SIG_IGN stops the default
+// terminate so the dispatch source has time to finish the orderly shutdown.
+for sig in [SIGTERM, SIGINT] { signal(sig, SIG_IGN) }
 let app = NSApplication.shared
 let controller = Controller()
 app.delegate = controller

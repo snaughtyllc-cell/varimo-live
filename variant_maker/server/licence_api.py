@@ -55,8 +55,11 @@ def _lease(lic: Licence, seat, private_key, now: float) -> dict[str, Any]:
 
 
 def _usable(lic: Licence) -> None:
+    # 401 = keep the cached lease and try later. Only 403 means "drop it".
     if lic.status not in ("active", "trialing"):
-        raise HTTPException(status_code=403, detail=f"licence is {lic.status}")
+        raise HTTPException(
+            status_code=401, detail={"code": "licence_inactive", "message": lic.status},
+        )
 
 
 def register_licence_routes(
@@ -68,7 +71,8 @@ def register_licence_routes(
 ) -> None:
     store = LicenceStore(f"{data_dir}/licences.json")
     # The bundled key ships beside the code; the data dir is only the fallback.
-    private_key = load_private_key(key_path or f"{data_dir}/lease-key.pem")
+    private_key = load_private_key(key_path or f"{data_dir}/lease-key.pem",
+                                   create=key_path is None)
     clock = Clock(f"{data_dir}/lease-clock.json")
 
     @app.get("/api/licence/pubkey")
@@ -110,10 +114,11 @@ def register_licence_routes(
                 s.install_id == body.install_id.strip() and s.revoked for s in lic.seats
             )
             # revoked and unknown are different: revoked evicts, unknown re-activates.
-            raise HTTPException(
-                status_code=403 if revoked else 409,
-                detail="seat was reset" if revoked else "not activated on this machine",
-            )
+            if revoked:
+                raise HTTPException(
+                    status_code=403, detail={"code": "seat_revoked", "message": "seat was reset"},
+                )
+            raise HTTPException(status_code=409, detail="not activated on this machine")
         seat.last_seen_utc = seat_mod._now_utc()
         if body.app_version:
             seat.app_version = body.app_version[:32]

@@ -270,10 +270,15 @@ def verify_lease(token: str, public_key: Ed25519PublicKey) -> dict | None:
     return claims
 
 
-def load_private_key(path: str) -> Ed25519PrivateKey:
+def load_private_key(path: str, *, create: bool = True) -> Ed25519PrivateKey:
+    """Read the signing key. ``create=False`` makes a missing explicit key an error
+    instead of silently minting one, which is what made a stale key shadow the
+    key the app was shipped with."""
     if os.path.isfile(path):
         with open(path, "rb") as f:
             return serialization.load_pem_private_key(f.read(), password=None)  # type: ignore[return-value]
+    if not create:
+        raise FileNotFoundError(f"no lease key at {path}")
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     key = Ed25519PrivateKey.generate()
     pem = key.private_bytes(

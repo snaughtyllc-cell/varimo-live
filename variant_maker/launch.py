@@ -57,6 +57,16 @@ def lease_key_path(root: Path) -> Path | None:
     return path if path.is_file() else None
 
 
+def renew_once(data_dir: Path, keys_json: str) -> None:
+    """Refresh the lease once at boot. No-op without a key or a hardware id."""
+    from variant_maker.seatclient import SeatClient
+
+    keys = json.loads(keys_json) if keys_json.strip() else None
+    client = SeatClient(data_dir / "seat", f"http://127.0.0.1:{API_PORT}", public_keys=keys)
+    if client.key():
+        client.renew()
+
+
 def check_seat(data_dir: Path, keys_json: str):
     """Verify this Mac's lease. Unlicensed still starts so activation is reachable."""
     from variant_maker.seatclient import SeatClient
@@ -156,7 +166,8 @@ def log_line(msg: str, log_dir: Path) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser(prog="variant-launch")
-    p.add_argument("--data-dir", default=".vmdata")
+    p.add_argument("--data-dir", default=None,
+                   help="default: ~/Library/Application Support/Varimo")
     p.add_argument("--no-open", action="store_true")
     p.add_argument("--rebuild", action="store_true", help="force a fresh web build")
     p.add_argument("--url-file", default=None, help="write the UI URL here once it is up")
@@ -168,7 +179,8 @@ def main() -> None:
     signal.signal(signal.SIGINT, _request_stop)
 
     root = Path(__file__).resolve().parent.parent
-    data_dir = Path(args.data_dir).resolve()
+    data_dir = (Path(args.data_dir) if args.data_dir
+                else Path.home() / "Library" / "Application Support" / "Varimo").resolve()
     auth_dir = data_dir / "auth"
     auth_dir.mkdir(parents=True, exist_ok=True)
     log_dir = data_dir / "logs"
@@ -185,10 +197,18 @@ def main() -> None:
     if args.licence:
         # The .app passes keys in the environment; the flag is for hand runs.
         keys_json = args.lease_keys or os.environ.get("VARIMO_LEASE_KEYS", "")
+        # Never exit here: the API is where activation and renewal live, so a
+        # blocked launch must still start or the user can never recover.
         gate = check_seat(data_dir, keys_json)
         if gate.state == "blocked":
-            raise SystemExit(f"Varimo is not activated: {gate.reason}")
-        log_line(f"seat: {gate.state} {gate.reason}".strip(), log_dir)
+            log_line(f"seat: blocked ({gate.reason}) - starting for renewal", log_dir)
+        else:
+            log_line(f"seat: {gate.state} {gate.reason}".strip(), log_dir)
+        if gate.state in ("active", "offline", "grace"):
+            try:
+                renew_once(data_dir, keys_json)
+            except Exception as exc:  # renewal is best effort; the lease still gates
+                log_line(f"seat: renew skipped ({type(exc).__name__})", log_dir)
 
     if port_in_use(API_PORT):
         raise SystemExit(

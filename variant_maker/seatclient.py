@@ -122,8 +122,9 @@ class SeatClient:
         except httpx.HTTPError as exc:
             return Gate("offline", f"activation failed: {type(exc).__name__}")
         if resp.status_code >= 400:
-            return Gate("blocked", resp.json().get("detail", f"HTTP {resp.status_code}"))
-        self._store_lease(resp.json()["lease"])
+            return Gate("blocked", _detail(resp, f"HTTP {resp.status_code}"))
+        if not self._store_lease(resp.json()["lease"]):
+            return Gate("blocked", "server lease did not verify")
         return Gate("active")
 
     def renew(self) -> bool:
@@ -134,23 +135,26 @@ class SeatClient:
             resp = self._post("/api/licence/renew", self._body(iid))
         except httpx.HTTPError:
             return False
-        if resp.status_code == 403:  # explicit revocation: drop the lease now
+        if resp.status_code == 403:  # only an explicit revocation drops the lease
             self._clear_lease()
             return False
         if resp.status_code >= 400:
             return False
-        self._store_lease(resp.json()["lease"])
-        return True
+        return self._store_lease(resp.json()["lease"])
 
     # --- lease ----------------------------------------------------------
-    def _store_lease(self, token: str) -> None:
-        self.dir.mkdir(parents=True, exist_ok=True)
+    def _store_lease(self, token: str) -> bool:
+        """Refuse to keep a lease that will not verify; a bad one blocks forever."""
         claimed = self._read_claims(token)
-        exp = claimed.get("exp") if claimed else None
+        if not claimed:
+            return False
+        self.dir.mkdir(parents=True, exist_ok=True)
+        exp = claimed.get("exp")
         self.lease_path.write_text(
-            json.dumps({"token": token, "exp": exp, "iat": claimed.get("iat") if claimed else None}),
+            json.dumps({"token": token, "exp": exp, "iat": claimed.get("iat")}),
             encoding="utf-8",
         )
+        return True
 
     def _clear_lease(self) -> None:
         try:
@@ -219,6 +223,18 @@ class SeatClient:
 
     def stop(self) -> None:
         self._stop.set()
+
+
+def _detail(resp: httpx.Response, fallback: str) -> str:
+    """FastAPI detail can be a string or {"code","message"}; a proxy may send HTML."""
+    try:
+        body = resp.json()
+    except ValueError:
+        return fallback
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if isinstance(detail, dict):
+        return str(detail.get("message") or detail.get("code") or fallback)
+    return str(detail or fallback)
 
 
 def key_public(b64: str):

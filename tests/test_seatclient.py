@@ -36,7 +36,11 @@ def _lease(client, **over):
         "install_id": IID, "plan": "agency", "iat": int(now), "exp": int(now + 20 * 86400),
     }
     claims.update(over)
-    client._store_lease(lic_mod.sign_lease(claims, KEY))
+    # Write raw so the unknown-kid case can prove check() rejects it before a fetch.
+    client.lease_path.write_text(
+        json.dumps({"token": lic_mod.sign_lease(claims, KEY), "exp": claims["exp"],
+                    "iat": claims["iat"]})
+    )
 
 
 def test_no_key_is_unlicensed(tmp_path, monkeypatch):
@@ -91,4 +95,54 @@ def test_unknown_kid_waits_for_a_fetched_key(client, monkeypatch):
     from variant_maker.server.licence import public_key_b64
     monkeypatch.setattr(client, "fetch_keys", lambda: client._keys.__setitem__("k9", public_key_b64(KEY)))
     _lease(client, kid="k9")
+    assert client.check().state == "active"
+
+
+def test_activation_through_the_routes_stores_a_lease_that_later_verifies(tmp_path, monkeypatch):
+    """Crosses the trust boundary: real routes, bundled key, fetch_keys disabled.
+
+    A key mismatch or a stale .pyc looked exactly like "active" until the next
+    launch; fetch_keys() hides it by adding the server's key to the trust set.
+    """
+    from fastapi.testclient import TestClient
+
+    from tests.server.fakes import FakeRunner
+    from tests.server.test_auth_app import ADMIN
+    from variant_maker.server.app import create_app
+    from variant_maker.server.jobs import JobStore
+    from variant_maker.server.licence import load_private_key, public_key_b64
+    from variant_maker.server.workspace import Workspace
+    from variant_maker.server.tenants import ADMIN_EMAIL_ENV
+
+    env = {ADMIN_EMAIL_ENV: ADMIN, "VARIANT_AUTH_SECRET": "s"}
+    key_file = tmp_path / "lease-key.pem"
+    priv = load_private_key(str(key_file))
+    monkeypatch.setenv("VARIMO_LEASE_KEY_PEM", str(key_file))
+    app = create_app(
+        JobStore(Workspace(str(tmp_path / "data")), FakeRunner({})),
+        hydrate=False, auth_environ=env, oauth_environ=env, sa_json_path="", billing_environ=env,
+    )
+    api = TestClient(app)
+    licence_row = __import__(
+        "variant_maker.server.licence", fromlist=["LicenceStore"],
+    ).LicenceStore(f"{tmp_path}/data/licences.json").issue(
+        plan="agency", max_seats=1, email=ADMIN.lower(), paid_through=time.time() + 90 * 86400,
+    )
+
+    client = SeatClient(tmp_path / "seat", "http://seat", public_keys={"k1": public_key_b64(priv)})
+    monkeypatch.setattr(client, "refresh_identity", lambda: IID)
+    monkeypatch.setattr(SeatClient, "fetch_keys", lambda self: None)
+    client.save_key(licence_row.key)
+
+    import httpx
+    real_post = httpx.post
+    monkeypatch.setattr(
+        httpx, "post", lambda url, **kw: api.post(url.replace("http://seat", ""), **kw),
+    )
+    try:
+        assert client.activate().state == "active"
+    finally:
+        monkeypatch.setattr(httpx, "post", real_post)
+
+    # The next launch must verify with fetch_keys disabled.
     assert client.check().state == "active"

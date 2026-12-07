@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import secrets
+import shutil
 import signal
 import socket
 import subprocess
@@ -35,6 +36,19 @@ STOP = False
 def _request_stop(_signum, _frame) -> None:
     global STOP
     STOP = True
+
+
+def _bundle_env(root: Path) -> dict[str, str]:
+    """Put the bundled ffmpeg (with its own libraries) first when running frozen."""
+    bin_dir = root / "bundle" / "bin"
+    if not (bin_dir / "ffmpeg").is_file():
+        return {}
+    return {
+        "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+        "DYLD_FALLBACK_LIBRARY_PATH": (
+            f"{root / 'bundle' / 'lib'}:{os.environ.get('DYLD_FALLBACK_LIBRARY_PATH', '')}"
+        ),
+    }
 
 
 def port_in_use(port: int) -> bool:
@@ -143,7 +157,10 @@ def main() -> None:
     log_dir.mkdir(exist_ok=True)
 
     web = root / "web"
-    for needed in (web / "package.json", Path(sys.executable)):
+    node = root / "bundle" / "bin" / "node"
+    bundled_python = root / "bundle" / "python" / "bin" / "python3"
+    python = bundled_python if bundled_python.is_file() else Path(sys.executable)
+    for needed in (web / "package.json", python):
         if not needed.exists():
             raise SystemExit(f"missing {needed}")
 
@@ -153,8 +170,13 @@ def main() -> None:
         )
 
     email = ensure_admin(auth_dir)
-    if (args.rebuild or not (web / ".next").is_dir()
-            or not (web / "node_modules").is_dir()):
+    # A bundle ships a prebuilt UI and no npm; only a source checkout rebuilds.
+    can_build = shutil.which("npm") is not None
+    needs_build = (args.rebuild or not (web / ".next").is_dir()
+                   or not (web / "node_modules").is_dir())
+    if needs_build and not can_build:
+        raise SystemExit(f"the UI is not built and npm is missing; see {web}")
+    if needs_build:
         log_line("first run: installing and building the UI (a few minutes)...", log_dir)
         build_env = {**os.environ, "API_PROXY_TARGET": f"http://127.0.0.1:{API_PORT}"}
         for cmd in (["npm", "ci", "--no-audit", "--no-fund"], ["npm", "run", "build"]):
@@ -171,6 +193,7 @@ def main() -> None:
     sso_secret = secrets.token_urlsafe(32)
     env = {
         **os.environ,
+        **_bundle_env(root),
         "VARIANT_AUTH_ADMIN_EMAIL": email,
         SECRET_ENV: secret,
         "VARIMO_SSO_SECRET": sso_secret,
@@ -188,7 +211,7 @@ def main() -> None:
     try:
         api_log = open(log_dir / "api.log", "a", encoding="utf-8")
         api = subprocess.Popen(
-            [sys.executable, "-m", "variant_maker.server.cli", "--host", "127.0.0.1",
+            [str(python), "-m", "variant_maker.server.cli", "--host", "127.0.0.1",
              "--port", str(api_port), "--data-dir", str(data_dir)],
             cwd=root, env=env, stdout=api_log, stderr=subprocess.STDOUT,
             start_new_session=True,
@@ -197,10 +220,19 @@ def main() -> None:
         if not wait_http(f"http://127.0.0.1:{api_port}/api/health", 40):
             raise SystemExit(f"API did not start; see {log_dir / 'api.log'}")
 
+        # Frozen builds ship a prebuilt Next server and their own node; a source
+        # checkout still uses npm/next start.
         web_log = open(log_dir / "web.log", "a", encoding="utf-8")
+        ui_cmd = (
+            [str(node), "server.js"]
+            if node.is_file() and (web / "server.js").is_file()
+            else ["npm", "run", "start", "--", "-p", str(web_port)]
+        )
         ui = subprocess.Popen(
-            ["npm", "run", "start", "--", "-p", str(web_port)],
-            cwd=web, env={**env, "API_PROXY_TARGET": f"http://127.0.0.1:{api_port}"},
+            ui_cmd,
+            cwd=web,
+            env={**env, "API_PROXY_TARGET": f"http://127.0.0.1:{api_port}",
+                 "PORT": str(web_port)},
             stdout=web_log, stderr=subprocess.STDOUT, start_new_session=True,
         )
         procs.append(ui)

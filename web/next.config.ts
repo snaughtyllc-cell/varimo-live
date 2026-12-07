@@ -3,6 +3,9 @@ import type { NextConfig } from "next";
 /** @type {import('next').NextConfig} */
 const target = process.env.API_PROXY_TARGET || "http://localhost:8000";
 const nextConfig: NextConfig = {
+  // The desktop bundle ships only the traced server subset instead of all of
+  // node_modules. Cloud (Docker/next start) is unaffected by this flag.
+  output: "standalone",
   // Unit-test fixtures are checked/run separately; compile the shipped app here.
   typescript: { tsconfigPath: "tsconfig.build.json" },
   // Backstop: Next's rewrite proxy defaults to 30s and 499s Regenerates.

@@ -83,3 +83,30 @@ def test_pubkey_is_published(tmp_path):
     client, _root = _client(tmp_path)
     body = client.get("/api/licence/pubkey").json()
     assert body["kid"] and len(body["key"]) > 20
+
+
+def test_a_configured_licence_server_becomes_the_authority(tmp_path, monkeypatch):
+    """With a hosted server, the local licence file must not satisfy a key."""
+    monkeypatch.setenv("VARIMO_LICENCE_SERVER", "http://hq.test")
+    key_file = tmp_path / "lease-key.pem"
+    monkeypatch.setenv("VARIMO_LEASE_KEY_PEM", str(key_file))
+    from variant_maker.server.licence import load_private_key
+    load_private_key(str(key_file))
+    client, root = _client(tmp_path)
+    local = _issue(root)
+
+    from variant_maker.seatclient import SeatClient
+
+    calls: list[str] = []
+    real_activate = SeatClient.activate
+
+    def fake_activate(self):
+        calls.append(self.base)
+        self.save_key(self.key())  # no licence file involved; pretend HQ answered
+        return __import__("variant_maker.seatclient", fromlist=["Gate"]).Gate("blocked")
+
+    monkeypatch.setattr(SeatClient, "activate", fake_activate)
+    resp = client.post("/api/licence/this-mac", json={"key": local.key})
+    assert resp.status_code == 409
+    assert calls == ["http://hq.test"]
+    assert real_activate  # sanity: we replaced the real method

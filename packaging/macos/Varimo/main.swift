@@ -63,6 +63,10 @@ final class Controller: NSObject, NSApplicationDelegate {
         if let keys = Bundle.main.object(forInfoDictionaryKey: "VarimoLeaseKeys") as? String {
             env["VARIMO_LEASE_KEYS"] = keys
         }
+        if let hq = Bundle.main.object(forInfoDictionaryKey: "VarimoLicenceServer") as? String,
+           !hq.isEmpty {
+            env["VARIMO_LICENCE_SERVER"] = hq
+        }
         p.environment = env
         p.terminationHandler = { [weak self] proc in
             DispatchQueue.main.async {

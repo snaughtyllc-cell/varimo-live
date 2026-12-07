@@ -6,6 +6,7 @@ signed-in only, so a key alone cannot evict anybody.
 """
 from __future__ import annotations
 
+import os
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -160,25 +161,33 @@ def register_licence_routes(
                 return {"reset": True, "seat_id": seat_id}
         raise HTTPException(status_code=404, detail="seat not found")
 
-    def _local_client(keys: dict[str, str]):
+    # When VARIMO_LICENCE_SERVER points at a hosted licence service, activation
+    # and renewal go there and this machine's own copy is never the authority.
+    # Unset, everything stays local, which is fine for a single-operator build.
+    remote = os.environ.get("VARIMO_LICENCE_SERVER", "").strip().rstrip("/")
+    # A hosted server signs with its own key, so the local public map is wrong
+    # for it unless the build also baked that key in.
+    drop_local_keys = bool(remote)
+
+    def _client(keys: dict[str, str]):
         from variant_maker.seatclient import SeatClient
 
-        return SeatClient(Path(data_dir) / "seat", "http://127.0.0.1:8000", public_keys=keys)
+        base = remote or "http://127.0.0.1:8000"
+        return SeatClient(Path(data_dir) / "seat", base,
+                          public_keys={} if drop_local_keys else keys)
 
     @app.get("/api/licence/this-mac")
     def this_mac() -> dict[str, Any]:
-        gate = _local_client(_published_keys()).check()
+        gate = _client(_published_keys()).check()
         return {"state": gate.state, "reason": gate.reason,
                 "days_left": round(gate.days_left, 1)}
 
     @app.post("/api/licence/this-mac")
     def activate_this_mac(body: dict) -> dict[str, Any]:
-        from variant_maker.seatclient import SeatClient
-
         key = str(body.get("key") or "").strip()
         if not key:
             raise HTTPException(status_code=400, detail="licence key required")
-        client = SeatClient(Path(data_dir) / "seat", "http://127.0.0.1:8000", public_keys=_published_keys())
+        client = _client(_published_keys())
         client.save_key(key)
         gate = client.activate()
         if gate.state != "active":

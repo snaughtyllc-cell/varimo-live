@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import secrets
+import signal
 import socket
 import subprocess
 import sys
@@ -26,6 +27,20 @@ ADMIN_FILE = "launch_admin.json"
 API_PORT = 8000
 GRANT_FILE = "launch_grant.json"
 DEFAULT_EMAIL = "you@varimo.local"
+# Set by SIGINT/SIGTERM. The run loop watches it so the cleanup below always runs;
+# without it a signal kills Python outright and leaves the API and web server behind.
+STOP = False
+
+
+def _request_stop(_signum, _frame) -> None:
+    global STOP
+    STOP = True
+
+
+def port_in_use(port: int) -> bool:
+    with socket.socket() as s:
+        s.settimeout(0.2)
+        return s.connect_ex(("127.0.0.1", port)) == 0
 
 
 def find_free_port() -> int:
@@ -115,7 +130,10 @@ def main() -> None:
     p.add_argument("--data-dir", default=".vmdata")
     p.add_argument("--no-open", action="store_true")
     p.add_argument("--rebuild", action="store_true", help="force a fresh web build")
+    p.add_argument("--url-file", default=None, help="write the UI URL here once it is up")
     args = p.parse_args()
+    signal.signal(signal.SIGTERM, _request_stop)
+    signal.signal(signal.SIGINT, _request_stop)
 
     root = Path(__file__).resolve().parent.parent
     data_dir = Path(args.data_dir).resolve()
@@ -128,6 +146,11 @@ def main() -> None:
     for needed in (web / "package.json", Path(sys.executable)):
         if not needed.exists():
             raise SystemExit(f"missing {needed}")
+
+    if port_in_use(API_PORT):
+        raise SystemExit(
+            f"port {API_PORT} is already in use - Varimo (or another API) may already be running"
+        )
 
     email = ensure_admin(auth_dir)
     if (args.rebuild or not (web / ".next").is_dir()
@@ -188,18 +211,24 @@ def main() -> None:
         grant = sign_grant(sso_secret, email)
         write_grant(auth_dir / GRANT_FILE, grant)
         url = f"http://127.0.0.1:{web_port}/sso/hq#token={grant}"
+        if args.url_file:
+            Path(args.url_file).write_text(url)
         log_line(f"Varimo is up: http://127.0.0.1:{web_port}/", log_dir)
         log_line(f"API {api_port} | web {web_port} | data {data_dir}", log_dir)
         log_line(f"MCP token file: {auth_dir / 'mcp_token'}", log_dir)
         if not args.no_open:
             webbrowser.open(url)
         log_line("Press Ctrl-C to stop.", log_dir)
-        while all(proc.poll() is None for proc in procs):
+        while not STOP and all(proc.poll() is None for proc in procs):
             time.sleep(1)
-        raise SystemExit("a process exited; see the logs in " + str(log_dir))
-    except KeyboardInterrupt:
-        pass
+        if not STOP:
+            log_line("A process exited; see the logs in " + str(log_dir), log_dir)
     finally:
+        if args.url_file:
+            try:
+                os.remove(args.url_file)
+            except OSError:
+                pass
         # npm spawns next as a grandchild; signal the group so nothing is orphaned.
         for proc in reversed(procs):
             try:

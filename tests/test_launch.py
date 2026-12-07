@@ -49,3 +49,34 @@ def test_token_is_reused_while_it_is_fresh(tmp_path):
     marker.write_text(json.dumps({"email": "a@x.com", "workspace_id": ws}))
     first = launch.token_for(tmp_path)
     assert launch.token_for(tmp_path) == first
+
+
+def test_sigterm_asks_the_loop_to_stop(monkeypatch):
+    """A signal must set STOP, not kill Python, or the cleanup never runs."""
+    import signal
+
+    import variant_maker.launch as launch
+
+    calls = {}
+    monkeypatch.setattr(launch.signal, "signal", lambda sig, fn: calls.setdefault(sig, fn))
+    monkeypatch.setattr(launch, "STOP", False)
+    # Mirror just the wiring, not a whole run.
+    launch.signal.signal(signal.SIGTERM, launch._request_stop)
+    launch.signal.signal(signal.SIGINT, launch._request_stop)
+    assert set(calls) == {signal.SIGTERM, signal.SIGINT}
+    calls[signal.SIGTERM](signal.SIGTERM, None)
+    assert launch.STOP is True
+
+
+def test_port_in_use_detects_a_bound_port():
+    import socket
+
+    import variant_maker.launch as launch
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen(1)
+        port = s.getsockname()[1]
+        assert launch.port_in_use(port) is True
+        s.close()
+        assert launch.port_in_use(port) is False

@@ -28,6 +28,7 @@ from pydantic import BaseModel
 
 from variant_maker.server import licence as seat_mod
 from variant_maker.server.billing import session_email
+from variant_maker.server.ratelimit import SlidingWindow
 from variant_maker.server.licence import (
     Clock,
     Licence,
@@ -43,6 +44,11 @@ from variant_maker.server.licence import (
 )
 
 KEY_ID = "k1"
+# Activate/renew carry no session, so a leaked key could fill its seats from a
+# script and burn the owner's five resets. Two windows: one key cannot be
+# hammered, and one IP scanning thousands of keys cannot lock out an owner.
+KEY_LIMIT = SlidingWindow(10, 60)
+IP_LIMIT = SlidingWindow(60, 60)
 # Matches the tiers doc: Solo is one machine, Agency is five.
 MAX_SEATS = {"solo": 1, "creator": 1, "studio": 3, "agency": 5}
 # A month of paid time is the most a lease may be issued for at once.
@@ -147,9 +153,32 @@ def pubkey() -> dict[str, str]:
     return {"kid": KEY_ID, "key": public_key_b64(private_key)}
 
 
+def _client_ip(request: Request) -> str:
+    """Real client behind the TLS proxy; the leftmost entry is the origin."""
+    forwarded = request.headers.get("x-forwarded-for", "")
+    first = forwarded.split(",")[0].strip()
+    if first:
+        return first
+    return request.client.host if request.client else "unknown"
+
+
+def _throttle(request: Request, key: str) -> None:
+    waits = [IP_LIMIT.hit(_client_ip(request))]
+    if key:
+        waits.append(KEY_LIMIT.hit(key))
+    blocked = [w for w in waits if w is not None]
+    if blocked:
+        wait = max(blocked)
+        raise HTTPException(
+            status_code=429, detail="too many attempts",
+            headers={"Retry-After": str(max(1, round(wait)))},
+        )
+
+
 @app.post("/api/licence/activate")
-def activate_route(body: ActivateIn) -> dict[str, Any]:
+def activate_route(body: ActivateIn, request: Request) -> dict[str, Any]:
     now = time.time()
+    _throttle(request, body.key.strip())
     clock.bump(now)
     lic = store.get(body.key)
     if lic is None:
@@ -170,8 +199,9 @@ def activate_route(body: ActivateIn) -> dict[str, Any]:
 
 
 @app.post("/api/licence/renew")
-def renew_route(body: ActivateIn) -> dict[str, Any]:
+def renew_route(body: ActivateIn, request: Request) -> dict[str, Any]:
     now = time.time()
+    _throttle(request, body.key.strip())
     clock.bump(now)
     lic = store.get(body.key)
     if lic is None:

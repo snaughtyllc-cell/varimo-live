@@ -114,6 +114,55 @@ def test_unknown_key_is_404(svc):
     assert _activate(client, "nrm_nope").status_code == 404
 
 
+def test_repeated_activate_is_429_with_retry_after(svc):
+    client, mod = svc
+    key = _issue(client, plan="agency")["key"]
+    for _ in range(mod.KEY_LIMIT.limit):
+        assert _activate(client, key).status_code == 200
+    resp = _activate(client, key)
+    assert resp.status_code == 429
+    assert int(resp.headers["Retry-After"]) >= 1
+
+
+def test_renew_counts_against_the_same_budget(svc):
+    client, mod = svc
+    key = _issue(client, plan="agency")["key"]
+    for _ in range(mod.KEY_LIMIT.limit):
+        assert _activate(client, key).status_code == 200
+    assert client.post("/api/licence/renew",
+                       json={"key": key, "install_id": "i" * 64}).status_code == 429
+
+
+def test_another_key_is_not_blocked_by_the_first(svc):
+    client, mod = svc
+    first = _issue(client, plan="agency")["key"]
+    second = _issue(client, plan="agency", email="b@x.com")["key"]
+    for _ in range(mod.KEY_LIMIT.limit):
+        _activate(client, first)
+    assert _activate(client, second).status_code == 200
+
+
+def test_the_proxy_forwarded_client_is_what_gets_limited(svc):
+    client, mod = svc
+    key = _issue(client, plan="agency")["key"]
+    for n in range(mod.IP_LIMIT.limit + 1):
+        client.post("/api/licence/activate", json={"key": "nrm_x", "install_id": "i" * 64},
+                    headers={"X-Forwarded-For": f"10.0.0.{n}, 172.16.0.1"})
+    # Each request above came from a fresh client address, so the key itself is fine.
+    assert _activate(client, key, iid="j" * 64).status_code == 200
+
+
+def test_a_scan_cannot_lock_the_owner_out_by_ip(svc):
+    client, mod = svc
+    key = _issue(client, plan="agency")["key"]
+    for _ in range(mod.IP_LIMIT.limit):
+        _activate(client, "nrm_" + "x" * 8)
+    # IP budget spent: the real owner is blocked too, but briefly and with a header.
+    resp = _activate(client, key)
+    assert resp.status_code == 429
+    assert int(resp.headers["Retry-After"]) >= 1
+
+
 class FakeStripeWebhook:
     """Stands in for stripe.Webhook.construct_event; signature handled elsewhere."""
 

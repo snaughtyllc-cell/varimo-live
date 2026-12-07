@@ -22,6 +22,7 @@ import httpx
 from variant_maker.server.licence import Clock, install_id, verify_lease
 
 RENEW_AT = 0.5  # start renewing after half the lease has run
+RETRY_S = 300  # renew failed (offline, 429): try again well before the hour is up
 OFFLINE_WARN_S = 7 * 86_400
 
 
@@ -247,13 +248,18 @@ class SeatClient:
             return
 
         def loop() -> None:
-            while not self._stop.wait(3_600):
+            wait = 3_600
+            while not self._stop.wait(wait):
+                wait = 3_600
                 cached = self._load_lease()
                 iat = float(cached.get("iat") or 0)
                 lifetime = float(cached.get("exp") or 0) - iat
                 if lifetime > 0 and time.time() - iat < lifetime * RENEW_AT:
                     continue
-                if self.renew() and on_change:
+                if not self.renew():
+                    wait = RETRY_S  # a 429 or a dropped link must not cost the hour
+                    continue
+                if on_change:
                     on_change(self.check())
 
         self._thread = threading.Thread(target=loop, name="seat-renew", daemon=True)

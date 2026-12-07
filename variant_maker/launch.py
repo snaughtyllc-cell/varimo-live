@@ -200,15 +200,17 @@ def main() -> None:
         # Never exit here: the API is where activation and renewal live, so a
         # blocked launch must still start or the user can never recover.
         gate = check_seat(data_dir, keys_json)
-        if gate.state == "blocked":
-            log_line(f"seat: blocked ({gate.reason}) - starting for renewal", log_dir)
-        else:
-            log_line(f"seat: {gate.state} {gate.reason}".strip(), log_dir)
-        if gate.state in ("active", "offline", "grace"):
+        expired = gate.state == "blocked" and gate.reason.startswith("licence lease expired")
+        if gate.state != "blocked" or expired:
             try:
                 renew_once(data_dir, keys_json)
             except Exception as exc:  # renewal is best effort; the lease still gates
                 log_line(f"seat: renew skipped ({type(exc).__name__})", log_dir)
+            gate = check_seat(data_dir, keys_json)
+        if gate.state == "blocked":
+            log_line(f"seat: blocked ({gate.reason}) - starting for renewal", log_dir)
+        else:
+            log_line(f"seat: {gate.state} {gate.reason}".strip(), log_dir)
 
     if port_in_use(API_PORT):
         raise SystemExit(

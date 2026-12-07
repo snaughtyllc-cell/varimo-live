@@ -22,6 +22,7 @@ from variant_maker.server.licence import (
     LicenceStore,
     SeatFull,
     activate,
+    lapsed,
     lease_expiry,
     load_private_key,
     public_key_b64,
@@ -53,6 +54,16 @@ def _lease(lic: Licence, seat, private_key, now: float) -> dict[str, Any]:
         "exp": int(lease_expiry(lic, now=now)),
     }
     return {"lease": sign_lease(claims, private_key), "exp": claims["exp"], "plan": lic.plan}
+
+
+def _issued(lic: Licence, seat, private_key, now: float) -> dict[str, Any]:
+    """Never sign a lease that is already dead: a lapsed licence keeps its old one."""
+    if lapsed(lic, now):
+        raise HTTPException(
+            status_code=402,
+            detail={"code": "licence_lapsed", "message": "subscription lapsed"},
+        )
+    return _lease(lic, seat, private_key, now)
 
 
 def _usable(lic: Licence) -> None:
@@ -99,7 +110,7 @@ def register_licence_routes(
         except SeatFull as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         store.put(lic)
-        return _lease(lic, seat, private_key, now)
+        return _issued(lic, seat, private_key, now)
 
     @app.post("/api/licence/renew")
     def renew_route(body: ActivateIn) -> dict[str, Any]:
@@ -108,23 +119,22 @@ def register_licence_routes(
         lic = store.get(body.key)
         if lic is None:
             raise HTTPException(status_code=401, detail="unknown licence key")
-        _usable(lic)
+        revoked = any(s.install_id == body.install_id.strip() and s.revoked for s in lic.seats)
         seat = lic.live_seat(body.install_id.strip())
         if seat is None:
-            revoked = any(
-                s.install_id == body.install_id.strip() and s.revoked for s in lic.seats
-            )
             # revoked and unknown are different: revoked evicts, unknown re-activates.
             if revoked:
                 raise HTTPException(
                     status_code=403, detail={"code": "seat_revoked", "message": "seat was reset"},
                 )
+            _usable(lic)
             raise HTTPException(status_code=409, detail="not activated on this machine")
+        _usable(lic)
         seat.last_seen_utc = seat_mod._now_utc()
         if body.app_version:
             seat.app_version = body.app_version[:32]
         store.put(lic)
-        return _lease(lic, seat, private_key, now)
+        return _issued(lic, seat, private_key, now)
 
     @app.get("/api/licence/seats")
     def list_seats(request: Request) -> dict[str, Any]:

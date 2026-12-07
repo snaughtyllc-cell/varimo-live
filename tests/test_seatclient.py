@@ -20,9 +20,9 @@ def client(tmp_path, monkeypatch):
     from variant_maker.server.licence import public_key_b64
 
     keys = {"k1": public_key_b64(KEY)}
-    # No network in these tests: activation/renewal are exercised elsewhere.
-    monkeypatch.setattr(SeatClient, "fetch_keys", lambda self: None)
     c = SeatClient(tmp_path, "http://seat.test", public_keys=keys)
+    # Patch the instance, not the class, so a test can still call the real method.
+    monkeypatch.setattr(c, "fetch_keys", lambda: None)
     monkeypatch.setattr(c, "refresh_identity", lambda: IID)
     monkeypatch.setattr(seatclient, "platform_uuid", lambda: "UUID")
     c.save_key("vrm_test")
@@ -146,3 +146,65 @@ def test_activation_through_the_routes_stores_a_lease_that_later_verifies(tmp_pa
 
     # The next launch must verify with fetch_keys disabled.
     assert client.check().state == "active"
+
+
+def test_a_fetched_key_is_cached_so_the_lease_verifies_offline(client, monkeypatch):
+    """The key that activated must survive a restart with the server unreachable."""
+    from variant_maker.server.licence import public_key_b64
+
+    class Resp:
+        def json(self):
+            return {"kid": "k1", "key": public_key_b64(KEY)}
+
+    monkeypatch.setattr(seatclient.httpx, "get", lambda *a, **k: Resp())
+    client = SeatClient(client.dir, "http://seat")  # unpatched, like a fresh launch
+    client.save_key("vrm_test")
+    SeatClient.fetch_keys(client)  # instance patch leaves the real method visible
+    assert (client.dir / "keys.json").is_file()
+
+    _lease(client)
+    fresh = SeatClient(client.dir, "http://seat")  # no keys passed in
+    assert fresh._keys == {"k1": public_key_b64(KEY)}
+    monkeypatch.setattr(fresh, "refresh_identity", lambda: IID)
+    monkeypatch.setattr(SeatClient, "fetch_keys", lambda self: None)
+    assert fresh.check().state == "active"
+
+
+def test_a_fetched_key_cannot_outvote_a_pinned_one(tmp_path, monkeypatch):
+    """A hosts-file server must not be able to mint its own signing key."""
+    from variant_maker.server.licence import public_key_b64
+
+    pinned = {"k1": public_key_b64(KEY)}
+    c = SeatClient(tmp_path, "http://fake", public_keys=pinned)
+    rogue = Ed25519PrivateKey.generate()
+
+    class Resp:
+        def json(self):
+            return {"kid": "k1", "key": public_key_b64(rogue)}
+
+    monkeypatch.setattr(seatclient.httpx, "get", lambda *a, **k: Resp())
+    c.fetch_keys()
+    assert c._keys["k1"] == public_key_b64(KEY)
+
+
+def test_an_unknown_kid_is_not_adopted_when_keys_are_pinned(tmp_path, monkeypatch):
+    from variant_maker.server.licence import public_key_b64
+
+    c = SeatClient(tmp_path, "http://fake", public_keys={"k1": public_key_b64(KEY)})
+
+    class Resp:
+        def json(self):
+            return {"kid": "k9", "key": public_key_b64(Ed25519PrivateKey.generate())}
+
+    monkeypatch.setattr(seatclient.httpx, "get", lambda *a, **k: Resp())
+    c.fetch_keys()
+    assert "k9" not in c._keys
+
+
+def test_a_rolled_back_clock_still_expires_the_lease(client):
+    """Setting the clock back must not extend a lease that already ran out."""
+    expired_but_clock_is_early = int(time.time()) - 10 * 86400
+    _lease(client, iat=expired_but_clock_is_early - 86400, exp=expired_but_clock_is_early)
+    client.clock.bump(time.time())  # high water is "now"
+    gate = client.check()
+    assert gate.state == "blocked"

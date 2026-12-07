@@ -85,9 +85,10 @@ def test_lease_is_capped_by_paid_through(licence):
     assert exp == 10_000 + lic_mod.PAID_GRACE_DAYS * lic_mod.DAY_S
 
 
-def test_lease_without_paid_through_uses_the_lease_window(licence):
+def test_lease_without_paid_through_fails_closed_to_the_grace(licence):
+    # 0 is "never set", not unlimited: never sign a lease past a week of grace.
     licence.paid_through = 0
-    assert lease_expiry(licence, now=0) == lic_mod.LEASE_DAYS * lic_mod.DAY_S
+    assert lease_expiry(licence, now=0) == lic_mod.PAID_GRACE_DAYS * lic_mod.DAY_S
 
 
 def test_lease_round_trips_and_rejects_tampering():

@@ -32,6 +32,7 @@ variant-server = "variant_maker.server.cli:main"
 variant-mcp-token = "variant_maker.server.cli:token_main"
 variant-mcp = "variant_mcp.server:main"
 variant-launch = "variant_maker.launch:main"
+variant-licence = "variant_maker.server.licence_service:main"
 
 [build-system]
 requires = ["setuptools>=68"]

@@ -65,7 +65,20 @@ class SeatClient:
         self.lease_path = state_dir / "lease.json"
         self.key_path = state_dir / "licence.key"
         self.clock = Clock(str(state_dir / "clock.json"))
-        self._keys = public_keys or {}
+        # Keys compiled into the build are the only ones trusted. A hosts-file
+        # entry pointing at a fake server must not be able to mint a lease.
+        self._pinned = dict(public_keys or {})
+        self._keys = dict(self._pinned)
+        # Keys fetched at activation are cached so the lease still verifies with
+        # the server unreachable. Without this, going offline reads as "forged".
+        self._keys_path = state_dir / "keys.json"
+        if not self._keys:
+            try:
+                stored = json.loads(self._keys_path.read_text(encoding="utf-8"))
+                if isinstance(stored, dict):
+                    self._keys = {str(k): str(v) for k, v in stored.items()}
+            except (OSError, json.JSONDecodeError, ValueError):
+                pass
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._iid: str | None = None
@@ -106,8 +119,24 @@ class SeatClient:
     def fetch_keys(self) -> None:
         try:
             row = httpx.get(f"{self.base}/api/licence/pubkey", timeout=5.0).json()
-            self._keys[row["kid"]] = row["key"]
-        except (httpx.HTTPError, KeyError, ValueError):
+        except (httpx.HTTPError, ValueError):
+            return
+        kid, key = row.get("kid"), row.get("key")
+        if not isinstance(kid, str) or not isinstance(key, str):
+            return
+        if self._pinned:
+            if kid not in self._pinned:
+                return
+            # A baked key always wins, even if an earlier fetch replaced it.
+            self._keys[kid] = self._pinned[kid]
+            return
+        if self._keys.get(kid) == key and self._keys_path.is_file():
+            return
+        self._keys[kid] = key
+        try:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            self._keys_path.write_text(json.dumps(self._keys), encoding="utf-8")
+        except OSError:
             pass
 
     def activate(self) -> Gate:
@@ -138,7 +167,12 @@ class SeatClient:
         if resp.status_code == 403:  # only an explicit revocation drops the lease
             self._clear_lease()
             return False
+        if resp.status_code == 409:
+            # Unknown seat after a restore (or a lost write): claim it again.
+            return self.activate().state == "active"
         if resp.status_code >= 400:
+            # 402 lapsed: keep the cached lease; it is still the honest thing to
+            # honour until its own exp runs out.
             return False
         return self._store_lease(resp.json()["lease"])
 
@@ -192,13 +226,17 @@ class SeatClient:
         if claims.get("install_id") != iid:
             return Gate("blocked", "this licence was activated on a different Mac")
         now = time.time()
-        if self.clock.rolled_back(now):
-            return Gate("grace", "clock was rolled back; go online to renew")
+        # A wound-back clock must not buy time: judge expiry against the later
+        # of the real clock and the high-water mark.
+        judge_at = max(now, self.clock.read())
+        rolled = self.clock.rolled_back(now)
         self.clock.bump(now)
         exp = float(claims.get("exp") or 0)
-        left = exp - now
+        left = exp - judge_at
         if left <= 0:
             return Gate("blocked", "licence lease expired; go online to renew")
+        if rolled:
+            return Gate("grace", "clock was rolled back; go online to renew")
         if left < OFFLINE_WARN_S:
             return Gate("offline", f"{left / 86_400:.0f} days offline left")
         return Gate("active")

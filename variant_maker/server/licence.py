@@ -14,6 +14,8 @@ import hashlib
 import json
 import os
 import secrets
+import tempfile
+import threading
 import time
 from dataclasses import asdict, dataclass, field
 
@@ -74,6 +76,10 @@ class Licence:
     seats: list[Seat] = field(default_factory=list)
     created_utc: str = ""
     reset_window: list[float] = field(default_factory=list)
+    # Set from Stripe. Cancel is keyed on the subscription, never on email:
+    # a Subscription object carries no email at all.
+    stripe_customer_id: str = ""
+    stripe_subscription_id: str = ""
 
     def live_seat(self, iid: str) -> Seat | None:
         for seat in self.seats:
@@ -95,26 +101,42 @@ class LicenceStore:
 
     def __init__(self, path: str) -> None:
         self._path = path
+        # One process, one lock: every request re-reads and rewrites this file,
+        # so two overlapping writes could otherwise drop a licence.
+        self._lock = threading.RLock()
 
     def _load(self) -> dict:
         if not os.path.isfile(self._path):
-            return {"licences": {}}
+            return {"licences": {}, "events": []}
         try:
             with open(self._path, encoding="utf-8") as f:
                 raw = json.load(f)
-        except (OSError, json.JSONDecodeError, ValueError):
-            return {"licences": {}}
+        except (OSError, ValueError) as exc:
+            # Fail loudly: returning empty here makes the next write erase the store.
+            raise ValueError(f"unreadable licence store {self._path}: {exc}") from exc
         if not isinstance(raw, dict):
             return {"licences": {}}
         rows = raw.get("licences")
-        return {"licences": rows if isinstance(rows, dict) else {}}
+        events = raw.get("events")
+        return {"licences": rows if isinstance(rows, dict) else {},
+                "events": events if isinstance(events, list) else []}
 
     def _save(self, data: dict) -> None:
         os.makedirs(os.path.dirname(self._path) or ".", exist_ok=True)
-        tmp = self._path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-        os.replace(tmp, self._path)
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(self._path) or ".",
+                                   prefix=".licences-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self._path)
+        except Exception:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise
 
     @staticmethod
     def _parse(raw: object, key: str = "") -> Licence | None:
@@ -144,22 +166,56 @@ class LicenceStore:
             seats=seats,
             created_utc=str(raw.get("created_utc") or ""),
             reset_window=[float(x) for x in raw.get("reset_window") or []],
+            stripe_customer_id=str(raw.get("stripe_customer_id") or ""),
+            stripe_subscription_id=str(raw.get("stripe_subscription_id") or ""),
         )
 
     def get(self, key: str) -> Licence | None:
-        return self._parse(self._load()["licences"].get(key.strip()), key)
+        with self._lock:
+            raw = self._load()["licences"].get(key.strip())
+        return self._parse(raw, key)
 
     def by_email(self, email: str) -> list[Licence]:
         addr = email.strip().lower()
-        return [lic for lic in (
-            self._parse(raw, k) for k, raw in self._load()["licences"].items()
-        ) if lic is not None and lic.email == addr]
+        with self._lock:
+            rows = list(self._load()["licences"].items())
+        return [lic for lic in (self._parse(raw, k) for k, raw in rows)
+                if lic is not None and lic.email == addr]
+
+    def by_subscription(self, subscription_id: str) -> Licence | None:
+        sub = subscription_id.strip()
+        if not sub:
+            return None
+        with self._lock:
+            rows = list(self._load()["licences"].items())
+        for key, raw in rows:
+            lic = self._parse(raw, key)
+            if lic is not None and lic.stripe_subscription_id == sub:
+                return lic
+        return None
+
+    def count(self) -> int:
+        with self._lock:
+            return len(self._load()["licences"])
 
     def put(self, lic: Licence) -> Licence:
-        data = self._load()
-        data["licences"][lic.key] = asdict(lic)
-        self._save(data)
+        with self._lock:
+            data = self._load()
+            data["licences"][lic.key] = asdict(lic)
+            self._save(data)
         return lic
+
+    def seen_event(self, event_id: str) -> bool:
+        """Record a Stripe event id. False means it was already handled."""
+        if not event_id:
+            return False
+        with self._lock:
+            data = self._load()
+            if event_id in data["events"]:
+                return True
+            data["events"] = (data["events"] + [event_id])[-500:]
+            self._save(data)
+            return False
 
     def issue(self, *, plan: str, max_seats: int, email: str = "",
               workspace_id: str = "", paid_through: float = 0.0) -> Licence:
@@ -240,9 +296,14 @@ def lease_expiry(lic: Licence, *, now: float | None = None) -> float:
     """Never outlive the paid period by more than the grace."""
     ts = time.time() if now is None else now
     exp = ts + LEASE_DAYS * DAY_S
-    if lic.paid_through > 0:
-        exp = min(exp, lic.paid_through + PAID_GRACE_DAYS * DAY_S)
-    return exp
+    # 0 means "never set", not "unlimited": a corrupted field must fail closed.
+    cap = (lic.paid_through if lic.paid_through > 0 else ts) + PAID_GRACE_DAYS * DAY_S
+    return min(exp, cap)
+
+
+def lapsed(lic: Licence, now: float) -> bool:
+    """True when even the grace is gone, so a fresh lease would be born expired."""
+    return lic.paid_through > 0 and lic.paid_through + PAID_GRACE_DAYS * DAY_S <= now
 
 
 def sign_lease(claims: dict, private_key: Ed25519PrivateKey) -> str:

@@ -24,3 +24,4 @@ drop_ledger_seed.csv
 
 # Local runtime data (admin secret, tokens, logs)
 .vmdata/
+licence-data/

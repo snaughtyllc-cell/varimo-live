@@ -43,6 +43,7 @@ describe("studioDestinations", () => {
     expect(EXTRA_TABS.map((d) => d.label)).toEqual([
       "How to",
       "Team",
+      "Activation",
       "Analytics",
       "Admin",
       "Diagnostics",

@@ -26,6 +26,7 @@ from .auth_app import PUBLIC_API_PATHS, AttrProxy, JobStoreProxy, current_bundle
 from .billing import billing_status_payload, grant_from_checkout, session_email, session_is_paid
 from .creator_waitlist import register_creator_waitlist_routes
 from .billing_api import register_billing_routes
+from .licence_api import register_licence_routes
 from .caption_ai import parse_caption_prompts_field
 from .captions import CaptionError, CaptionStore, split_caption_bank, strip_internal_index_lines
 from .destinations import Destination, DestinationError, DestinationStore, probe_folder_writable
@@ -3250,5 +3251,7 @@ def create_app(
         admin_email=admin_email,
         is_admin=is_admin_email,
     )
+
+    register_licence_routes(app, data_dir=data_dir, require_user=_require_user)
 
     return app

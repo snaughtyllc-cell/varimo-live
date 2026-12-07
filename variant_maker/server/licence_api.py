@@ -1,0 +1,194 @@
+"""Activation and renewal for the desktop app, plus seat management for the owner.
+
+``activate`` and ``renew`` are unauthenticated apart from the licence key: the
+app has no account session before it is activated. ``seats`` and ``reset`` are
+signed-in only, so a key alone cannot evict anybody.
+"""
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request
+from pydantic import BaseModel
+
+from variant_maker.server import licence as seat_mod
+from variant_maker.server.licence import (
+    Clock,
+    Licence,
+    LicenceStore,
+    SeatFull,
+    activate,
+    lease_expiry,
+    load_private_key,
+    public_key_b64,
+    reset_seat,
+    sign_lease,
+)
+from variant_maker.server.tenants import normalize_email
+
+KEY_ID = "k1"
+
+
+class ActivateIn(BaseModel):
+    key: str = ""
+    install_id: str = ""
+    device_name: str = ""
+    app_version: str = ""
+    os_version: str = ""
+
+
+def _lease(lic: Licence, seat, private_key, now: float) -> dict[str, Any]:
+    claims = {
+        "v": seat_mod.LEASE_VERSION,
+        "kid": KEY_ID,
+        "licence_id": lic.key,
+        "seat_id": seat.seat_id,
+        "install_id": seat.install_id,
+        "plan": lic.plan,
+        "iat": int(now),
+        "exp": int(lease_expiry(lic, now=now)),
+    }
+    return {"lease": sign_lease(claims, private_key), "exp": claims["exp"], "plan": lic.plan}
+
+
+def _usable(lic: Licence) -> None:
+    if lic.status not in ("active", "trialing"):
+        raise HTTPException(status_code=403, detail=f"licence is {lic.status}")
+
+
+def register_licence_routes(
+    app: FastAPI,
+    *,
+    data_dir: str,
+    require_user: Callable[[Request], Any],
+) -> None:
+    store = LicenceStore(f"{data_dir}/licences.json")
+    private_key = load_private_key(f"{data_dir}/lease-key.pem")
+    clock = Clock(f"{data_dir}/lease-clock.json")
+
+    @app.get("/api/licence/pubkey")
+    def pubkey() -> dict[str, str]:
+        return {"kid": KEY_ID, "key": public_key_b64(private_key)}
+
+    @app.post("/api/licence/activate")
+    def activate_route(body: ActivateIn) -> dict[str, Any]:
+        now = time.time()
+        clock.bump(now)
+        lic = store.get(body.key)
+        if lic is None:
+            raise HTTPException(status_code=404, detail="unknown licence key")
+        _usable(lic)
+        iid = body.install_id.strip()
+        if not iid or len(iid) > 128:
+            raise HTTPException(status_code=400, detail="install_id required")
+        try:
+            seat = activate(
+                lic, iid=iid, device_name=body.device_name[:64],
+                app_version=body.app_version[:32], os_version=body.os_version[:32],
+            )
+        except SeatFull as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        store.put(lic)
+        return _lease(lic, seat, private_key, now)
+
+    @app.post("/api/licence/renew")
+    def renew_route(body: ActivateIn) -> dict[str, Any]:
+        now = time.time()
+        clock.bump(now)
+        lic = store.get(body.key)
+        if lic is None:
+            raise HTTPException(status_code=401, detail="unknown licence key")
+        _usable(lic)
+        seat = lic.live_seat(body.install_id.strip())
+        if seat is None:
+            revoked = any(
+                s.install_id == body.install_id.strip() and s.revoked for s in lic.seats
+            )
+            # revoked and unknown are different: revoked evicts, unknown re-activates.
+            raise HTTPException(
+                status_code=403 if revoked else 409,
+                detail="seat was reset" if revoked else "not activated on this machine",
+            )
+        seat.last_seen_utc = seat_mod._now_utc()
+        if body.app_version:
+            seat.app_version = body.app_version[:32]
+        store.put(lic)
+        return _lease(lic, seat, private_key, now)
+
+    @app.get("/api/licence/seats")
+    def list_seats(request: Request) -> dict[str, Any]:
+        user = require_user(request)
+        addrs = {normalize_email(user.email)}
+        rows = []
+        for lic in store.by_email(user.email):
+            rows.append({
+                "key_hint": lic.key[:8] + "…",
+                "plan": lic.plan,
+                "max_seats": lic.max_seats,
+                "seats": [
+                    {
+                        "seat_id": s.seat_id,
+                        "device_name": s.device_name or "Unknown Mac",
+                        "last_seen_utc": s.last_seen_utc,
+                        "app_version": s.app_version,
+                    }
+                    for s in lic.seats if not s.revoked
+                ],
+            })
+        return {"email": min(addrs) if addrs else "", "licences": rows}
+
+    @app.post("/api/licence/seats/{seat_id}/reset")
+    def reset_route(seat_id: str, request: Request) -> dict[str, Any]:
+        user = require_user(request)
+        for lic in store.by_email(user.email):
+            try:
+                seat = reset_seat(lic, seat_id)
+            except SeatFull as exc:
+                raise HTTPException(status_code=429, detail=str(exc)) from exc
+            if seat is not None:
+                store.put(lic)
+                return {"reset": True, "seat_id": seat_id}
+        raise HTTPException(status_code=404, detail="seat not found")
+
+    def _local_client(keys: dict[str, str]):
+        from variant_maker.seatclient import SeatClient
+
+        return SeatClient(Path(data_dir) / "seat", "http://127.0.0.1:8000", public_keys=keys)
+
+    @app.get("/api/licence/this-mac")
+    def this_mac() -> dict[str, Any]:
+        gate = _local_client(_published_keys()).check()
+        return {"state": gate.state, "reason": gate.reason,
+                "days_left": round(gate.days_left, 1)}
+
+    @app.post("/api/licence/this-mac")
+    def activate_this_mac(body: dict) -> dict[str, Any]:
+        from variant_maker.seatclient import SeatClient
+
+        key = str(body.get("key") or "").strip()
+        if not key:
+            raise HTTPException(status_code=400, detail="licence key required")
+        client = SeatClient(Path(data_dir) / "seat", "http://127.0.0.1:8000", public_keys=_published_keys())
+        client.save_key(key)
+        gate = client.activate()
+        if gate.state != "active":
+            raise HTTPException(status_code=409, detail=gate.reason)
+        return {"state": gate.state, "reason": gate.reason}
+
+    def _published_keys() -> dict[str, str]:
+        return {KEY_ID: public_key_b64(private_key)}
+
+    @app.get("/api/licence/status")
+    def key_status(key: str = "") -> dict[str, Any]:
+        lic = store.get(key)
+        if lic is None:
+            raise HTTPException(status_code=404, detail="unknown licence key")
+        return {
+            "plan": lic.plan,
+            "max_seats": lic.max_seats,
+            "used_seats": sum(1 for s in lic.seats if not s.revoked),
+            "status": lic.status,
+        }

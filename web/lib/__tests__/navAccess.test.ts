@@ -136,19 +136,20 @@ describe("visiblePhoneBarTabs", () => {
       "/settings/drive",
       "/how-to",
       "/team",
+      "/activate",
     ]);
   });
 
   it("drops Analytics for VAs and still hides Drive from the bar", () => {
     const me = { experience: "agency", is_admin: false, auth_required: true, role: "member" };
     expect(visiblePhoneBarTabs(me).map((d) => d.href)).toEqual(["/studio", "/gallery", "/workflows"]);
-    expect(visiblePhoneMoreTabs(me).map((d) => d.href)).toEqual(["/drops", "/settings/drive", "/how-to"]);
+    expect(visiblePhoneMoreTabs(me).map((d) => d.href)).toEqual(["/drops", "/settings/drive", "/how-to", "/activate"]);
   });
 
   it("keeps solo owners at Studio, Gallery, Analytics with Drive under More", () => {
     const me = { experience: "solo", is_admin: false, auth_required: true, role: "owner" };
     expect(visiblePhoneBarTabs(me).map((d) => d.href)).toEqual(["/studio", "/gallery", "/analytics"]);
-    expect(visiblePhoneMoreTabs(me).map((d) => d.href)).toEqual(["/settings/drive", "/how-to"]);
+    expect(visiblePhoneMoreTabs(me).map((d) => d.href)).toEqual(["/settings/drive", "/how-to", "/activate"]);
   });
 });
 

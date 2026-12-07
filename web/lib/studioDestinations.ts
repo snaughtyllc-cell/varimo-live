@@ -78,6 +78,13 @@ export const STUDIO_DESTINATIONS: readonly StudioDestination[] = [
     summary: "Agency owner invites VAs into this studio. Solo creators cannot invite.",
   },
   {
+    href: "/activate",
+    label: "Activation",
+    audience: "everyone",
+    tab: "extra",
+    summary: "Paste a licence key to bind this Mac to a seat; reset an old Mac from Team.",
+  },
+  {
     href: "/analytics",
     label: "Analytics",
     audience: "owner",

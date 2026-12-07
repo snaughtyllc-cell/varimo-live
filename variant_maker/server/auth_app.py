@@ -22,6 +22,12 @@ PUBLIC_API_PATHS = frozenset({
     "/api/billing/checkout",
     "/api/billing/checkout-session",
     "/api/billing/webhook",
+    # The desktop app activates before it has any account session.
+    "/api/licence/pubkey",
+    "/api/licence/activate",
+    "/api/licence/renew",
+    "/api/licence/status",
+    "/api/licence/this-mac",
     # Instagram returns here from instagram.com; browsers often omit SameSite=Lax cookies.
     "/api/instagram/oauth/callback",
 })

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   CircleHelp,
+  KeyRound,
   Cloud,
   FolderOpen,
   GalleryHorizontalEnd,
@@ -33,6 +34,7 @@ const ICONS = {
   "/workflows": Workflow,
   "/settings/drive": Cloud,
   "/how-to": CircleHelp,
+  "/activate": KeyRound,
   "/team": UsersRound,
   "/admin": ShieldCheck,
   "/diagnostics": Settings2,

@@ -4,11 +4,13 @@ import { useRouter } from "next/navigation";
 import {
   createWorkspaceInvite,
   deleteWorkspaceInvite,
+  getLicenceSeats,
   getWorkspaceTeam,
   removeWorkspaceMember,
+  resetLicenceSeat,
 } from "@/lib/api";
 import { useAuthMe } from "@/lib/useAuthMe";
-import type { Team } from "@/lib/types";
+import type { LicenceSeatList, Team } from "@/lib/types";
 import { UsersRound } from "lucide-react";
 
 import { showTeamNav } from "@/lib/navAccess";
@@ -24,6 +26,8 @@ export default function TeamPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [removingEmail, setRemovingEmail] = useState<string | null>(null);
+  const [seats, setSeats] = useState<LicenceSeatList | null>(null);
+  const [resettingSeat, setResettingSeat] = useState<string | null>(null);
 
   useEffect(() => {
     if (meLoading) return;
@@ -40,6 +44,7 @@ export default function TeamPage() {
       try {
         const next = await getWorkspaceTeam();
         if (!cancelled) setTeam(next);
+        getLicenceSeats().then((s) => !cancelled && setSeats(s)).catch(() => {});
       } catch (err) {
         if (!cancelled) {
           setFormError(err instanceof Error ? err.message : "Failed to load team");
@@ -85,6 +90,24 @@ export default function TeamPage() {
       setFormError(err instanceof Error ? err.message : "Failed to remove member");
     } finally {
       setRemovingEmail(null);
+    }
+  }
+
+  async function handleResetSeat(seatId: string, label: string) {
+    if (resettingSeat) return;
+    const ok = window.confirm(
+      `Free the seat for ${label}? That Mac stops working on its next renewal.`,
+    );
+    if (!ok) return;
+    setResettingSeat(seatId);
+    setFormError(null);
+    try {
+      await resetLicenceSeat(seatId);
+      setSeats(await getLicenceSeats());
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Failed to reset seat");
+    } finally {
+      setResettingSeat(null);
     }
   }
 
@@ -135,6 +158,62 @@ export default function TeamPage() {
           <div className="vf-alert" role="alert">
             {formError}
           </div>
+        )}
+
+        {(seats?.licences ?? []).length > 0 && (
+          <>
+            <div style={{ fontSize: 13, fontWeight: 700, color: "var(--color-text)", marginBottom: 10 }}>
+              Seat activations
+            </div>
+            <div
+              style={{
+                background: "var(--color-panel)",
+                border: "1px solid var(--color-line)",
+                borderRadius: 14,
+                marginBottom: 28,
+                overflow: "hidden",
+              }}
+            >
+              {(seats?.licences ?? []).map((lic) => (
+                <div key={lic.key_hint} style={{ padding: "10px 14px", fontSize: 12.5 }}>
+                  <div style={{ color: "var(--color-muted)", marginBottom: 8 }}>
+                    {lic.key_hint} · {lic.plan} · {lic.seats.length} of {lic.max_seats} seats
+                  </div>
+                  {lic.seats.length === 0 ? (
+                    <div style={{ color: "var(--color-muted2)" }}>No Macs activated yet.</div>
+                  ) : (
+                    lic.seats.map((seat) => (
+                      <div
+                        key={seat.seat_id}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 12,
+                          padding: "8px 0",
+                          borderTop: "1px solid var(--color-line)",
+                        }}
+                      >
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontWeight: 700 }}>{seat.device_name}</div>
+                          <div style={{ color: "var(--color-muted2)", fontSize: 11, marginTop: 2 }}>
+                            last seen {seat.last_seen_utc || "never"}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="vf-btn vf-btn--ghost"
+                          disabled={resettingSeat === seat.seat_id}
+                          onClick={() => handleResetSeat(seat.seat_id, seat.device_name)}
+                        >
+                          {resettingSeat === seat.seat_id ? "Resetting…" : "Reset"}
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              ))}
+            </div>
+          </>
         )}
 
         <div style={{ fontSize: 13, fontWeight: 700, color: "var(--color-text)", marginBottom: 10 }}>

@@ -1092,3 +1092,12 @@ export function syncDropLedger(body?: {
     body: JSON.stringify(body ?? { ensure: true }),
   }).then(json<DropLedgerSync>);
 }
+
+export const getLicenceSeats = () =>
+  fetch("/api/licence/seats").then(json<import("./types").LicenceSeatList>);
+
+export function resetLicenceSeat(seatId: string): Promise<{ reset: boolean; seat_id: string }> {
+  return fetch(`/api/licence/seats/${encodeURIComponent(seatId)}/reset`, {
+    method: "POST",
+  }).then(json<{ reset: boolean; seat_id: string }>);
+}

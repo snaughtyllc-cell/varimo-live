@@ -7,9 +7,19 @@
 // Build: packaging/macos/build.sh. Not sandboxed - it has to spawn Python.
 import AppKit
 
-let repo = URL(fileURLWithPath: #filePath)
-    .deletingLastPathComponent().deletingLastPathComponent()
-    .deletingLastPathComponent().deletingLastPathComponent()
+// Bundled layout: Varimo.app/Contents/Resources/app (the frozen tree).
+// Source layout (swiftc from the repo): four levels up is the repo root.
+private func resourceRoot() -> URL {
+    if let res = Bundle.main.resourceURL {
+        let frozen = res.appendingPathComponent("app")
+        if FileManager.default.fileExists(atPath: frozen.appendingPathComponent("bundle/python/bin/python3").path) {
+            return frozen
+        }
+    }
+    return URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+}
 
 final class Controller: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
@@ -17,6 +27,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     private let urlFile = FileManager.default.temporaryDirectory
         .appendingPathComponent("varimo-url-\(UUID().uuidString)")
     private var poll: Timer?
+    private let repo = resourceRoot()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -33,17 +44,25 @@ final class Controller: NSObject, NSApplicationDelegate {
     }
 
     private func start() {
-        let launcher = repo.appendingPathComponent(".venv/bin/python")
+        let bundled = repo.appendingPathComponent("bundle/python/bin/python3")
+        let launcher = FileManager.default.isExecutableFile(atPath: bundled.path)
+            ? bundled
+            : repo.appendingPathComponent(".venv/bin/python")
         guard FileManager.default.isExecutableFile(atPath: launcher.path) else {
-            fail("no .venv at \(repo.path)")
+            fail("no Python at \(repo.path)")
             return
         }
         let p = Process()
         p.executableURL = launcher
-        p.arguments = ["-m", "variant_maker.launch", "--no-open", "--url-file", urlFile.path]
+        p.arguments = ["-m", "variant_maker.launch", "--no-open", "--licence", "--url-file", urlFile.path]
         p.currentDirectoryURL = repo
         var env = ProcessInfo.processInfo.environment
-        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        let bundledBin = repo.appendingPathComponent("bundle/bin").path
+        env["PATH"] = "\(bundledBin):/usr/bin:/bin:/usr/sbin:/sbin"
+        env["DYLD_FALLBACK_LIBRARY_PATH"] = repo.appendingPathComponent("bundle/lib").path
+        if let keys = Bundle.main.object(forInfoDictionaryKey: "VarimoLeaseKeys") as? String {
+            env["VARIMO_LEASE_KEYS"] = keys
+        }
         p.environment = env
         p.terminationHandler = { [weak self] proc in
             DispatchQueue.main.async {

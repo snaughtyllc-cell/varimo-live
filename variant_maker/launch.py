@@ -44,11 +44,20 @@ def _bundle_env(root: Path) -> dict[str, str]:
     if not (bin_dir / "ffmpeg").is_file():
         return {}
     return {
-        "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+        "PATH": f"{bin_dir}:/usr/sbin:/sbin:{os.environ.get('PATH', '')}",
         "DYLD_FALLBACK_LIBRARY_PATH": (
             f"{root / 'bundle' / 'lib'}:{os.environ.get('DYLD_FALLBACK_LIBRARY_PATH', '')}"
         ),
     }
+
+
+def check_seat(data_dir: Path, keys_json: str):
+    """Verify this Mac's lease. Unlicensed still starts so activation is reachable."""
+    from variant_maker.seatclient import SeatClient
+
+    keys = json.loads(keys_json) if keys_json.strip() else None
+    client = SeatClient(data_dir / "seat", f"http://127.0.0.1:{API_PORT}", public_keys=keys)
+    return client.check()
 
 
 def port_in_use(port: int) -> bool:
@@ -145,6 +154,9 @@ def main() -> None:
     p.add_argument("--no-open", action="store_true")
     p.add_argument("--rebuild", action="store_true", help="force a fresh web build")
     p.add_argument("--url-file", default=None, help="write the UI URL here once it is up")
+    p.add_argument("--licence", action="store_true",
+                   help="block startup unless this Mac holds a valid seat lease")
+    p.add_argument("--lease-keys", default="", help="JSON map of lease key id to public key")
     args = p.parse_args()
     signal.signal(signal.SIGTERM, _request_stop)
     signal.signal(signal.SIGINT, _request_stop)
@@ -163,6 +175,12 @@ def main() -> None:
     for needed in (web / "package.json", python):
         if not needed.exists():
             raise SystemExit(f"missing {needed}")
+
+    if args.licence:
+        gate = check_seat(data_dir, args.lease_keys)
+        if gate.state == "blocked":
+            raise SystemExit(f"Varimo is not activated: {gate.reason}")
+        log_line(f"seat: {gate.state} {gate.reason}".strip(), log_dir)
 
     if port_in_use(API_PORT):
         raise SystemExit(

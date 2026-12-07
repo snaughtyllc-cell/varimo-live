@@ -19,6 +19,7 @@ const NAV_ICONS = {
   "/workflows": "schema",
   "/settings/drive": "cloud",
   "/how-to": "menu_book",
+  "/activate": "key",
   "/team": "group",
   "/admin": "shield",
   "/diagnostics": "monitor_heart",

@@ -575,3 +575,22 @@ export interface InstagramSync {
   errors?: string[];
   analytics: InstagramAnalytics;
 }
+
+export interface Seat {
+  seat_id: string;
+  device_name: string;
+  last_seen_utc: string;
+  app_version: string;
+}
+
+export interface LicenceSeats {
+  key_hint: string;
+  plan: string;
+  max_seats: number;
+  seats: Seat[];
+}
+
+export interface LicenceSeatList {
+  email: string;
+  licences: LicenceSeats[];
+}

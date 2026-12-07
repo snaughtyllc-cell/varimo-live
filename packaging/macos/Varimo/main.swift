@@ -78,6 +78,10 @@ final class Controller: NSObject, NSApplicationDelegate {
         let bundledBin = repo.appendingPathComponent("bundle/bin").path
         env["PATH"] = "\(bundledBin):/usr/bin:/bin:/usr/sbin:/sbin"
         env["DYLD_FALLBACK_LIBRARY_PATH"] = repo.appendingPathComponent("bundle/lib").path
+        // Bytecode goes outside the app: written .pyc would otherwise break the
+        // signature seal, and fail entirely when run read-only from Downloads.
+        env["PYTHONPYCACHEPREFIX"] = URL(fileURLWithPath: NSHomeDirectory())
+            .appendingPathComponent("Library/Caches/Varimo/pyc").path
         if let keys = Bundle.main.object(forInfoDictionaryKey: "VarimoLeaseKeys") as? String {
             env["VARIMO_LEASE_KEYS"] = keys
         }

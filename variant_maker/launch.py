@@ -26,6 +26,9 @@ import httpx
 ADMIN_FILE = "launch_admin.json"
 # Next bakes the rewrite target in at build time, so this port is not free.
 API_PORT = 8000
+# Fixed so a phone or another Mac can bookmark the address and reach it over
+# Tailscale. It falls back to a free port if something else already holds it.
+WEB_PORT = 8420
 GRANT_FILE = "launch_grant.json"
 DEFAULT_EMAIL = "you@varimo.local"
 # Set by SIGINT/SIGTERM. The run loop watches it so the cleanup below always runs;
@@ -268,7 +271,8 @@ def main() -> None:
         }]),
     }
 
-    api_port, web_port = API_PORT, find_free_port()
+    api_port = API_PORT
+    web_port = WEB_PORT if not port_in_use(WEB_PORT) else find_free_port()
     procs: list[subprocess.Popen] = []
     try:
         api_log = open(log_dir / "api.log", "a", encoding="utf-8")
@@ -294,7 +298,7 @@ def main() -> None:
             ui_cmd,
             cwd=web,
             env={**env, "API_PROXY_TARGET": f"http://127.0.0.1:{api_port}",
-                 "PORT": str(web_port)},
+                 "PORT": str(web_port), "HOSTNAME": "0.0.0.0"},
             stdout=web_log, stderr=subprocess.STDOUT, start_new_session=True,
         )
         procs.append(ui)

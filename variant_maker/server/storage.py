@@ -45,6 +45,12 @@ class S3ObjectStore:
         os.makedirs(os.path.dirname(local_path), exist_ok=True)
         self._client.download_file(self._bucket, key, local_path)
 
+    def presign_get(self, key: str, expires: int = 900) -> str:
+        return self._client.generate_presigned_url("get_object", Params={"Bucket": self._bucket, "Key": key}, ExpiresIn=expires)
+
+    def presign_put(self, key: str, expires: int = 900) -> str:
+        return self._client.generate_presigned_url("put_object", Params={"Bucket": self._bucket, "Key": key}, ExpiresIn=expires)
+
     def list_prefix(self, prefix: str) -> list[str]:
         keys: list[str] = []
         for page in self._client.get_paginator("list_objects_v2").paginate(

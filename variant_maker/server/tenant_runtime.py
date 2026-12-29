@@ -45,13 +45,14 @@ class TenantHub:
     def __init__(self, data_dir: str, runner: Runner,
                  object_store=None, gallery_keep_jobs: int | None = None,
                  gallery_keep_hours: float | None = None,
-                 quota_factory: Callable | None = None) -> None:
+                 quota_factory: Callable | None = None, runner_factory: Callable | None = None) -> None:
         self.data_dir = os.path.abspath(data_dir)
         self._runner = runner
         self._object_store = object_store
         self._gallery_keep_jobs = gallery_keep_jobs
         self._gallery_keep_hours = gallery_keep_hours
         self._quota_factory = quota_factory
+        self._runner_factory = runner_factory
         self._lock = threading.Lock()
         self._bundles: dict[str, TenantBundle] = {}
         self._on_bundle: Callable[[TenantBundle], None] | None = None
@@ -76,7 +77,7 @@ class TenantHub:
             if self._quota_factory is not None:
                 quota_check = self._quota_factory(workspace_id, ws)
             store = JobStore(
-                ws, self._runner,
+                ws, self._runner_factory(workspace_id) if self._runner_factory else self._runner,
                 object_store=self._object_store,
                 gallery_keep_jobs=self._gallery_keep_jobs,
                 gallery_keep_hours=self._gallery_keep_hours,

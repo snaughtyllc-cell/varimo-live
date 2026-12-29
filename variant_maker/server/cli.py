@@ -69,12 +69,35 @@ def make_runner(kind: str, object_store: S3ObjectStore | None = None) -> Runner:
 def build_app(data_dir: str, runner_kind: str = "local") -> FastAPI:
     ws = Workspace(data_dir)
     objects = object_store_from_env()
-    return create_app(
-        JobStore(ws, make_runner(runner_kind, object_store=objects), object_store=objects),
+    token = os.environ.get("VARIMO_MINI_WORKER_TOKEN", "")
+    allow = {v.strip() for v in os.environ.get("VARIMO_MINI_WORKSPACES", "").split(",") if v.strip()}
+    queue = None
+    runner_factory = None
+    if token or runner_kind == "mini" or allow:
+        from .mini_queue import MiniFastRunner, MiniQueue, MiniQueueClient, mini_router
+        if objects is None or len(token) < 32:
+            raise SystemExit("mini relay requires the existing object store and a dedicated worker token")
+        queue = MiniQueue(data_dir)
+        mini = RunPodServerlessRunner(objects, MiniQueueClient(queue))
+        if runner_kind == "mini":
+            runner = mini
+        else:
+            runner = make_runner(runner_kind, object_store=objects)
+            selected = MiniFastRunner(mini, runner)
+            runner_factory = lambda workspace_id: selected if workspace_id in allow else runner
+    else:
+        runner = make_runner(runner_kind, object_store=objects)
+    app = create_app(
+        JobStore(ws, runner, object_store=objects),
         sa_json_path=os.environ.get(ENV_SA_JSON),
         oauth_token_path=ws.oauth_token_path(),
         enable_workflow_poller=True,
+        runner_factory=runner_factory,
     )
+    if queue is not None:
+        app.include_router(mini_router(queue, objects, token))
+        app.state.mini_worker_enabled = True
+    return app
 
 
 def main() -> None:
@@ -82,7 +105,7 @@ def main() -> None:
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
     p.add_argument("--data-dir", default="./.vmdata")
-    p.add_argument("--runner", choices=("local", "runpod"), default=None,
+    p.add_argument("--runner", choices=("local", "runpod", "mini"), default=None,
                     help="default: runpod when RUNPOD_* + R2_* env is set, else local")
     args = p.parse_args()
 

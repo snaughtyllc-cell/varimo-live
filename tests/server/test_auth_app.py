@@ -140,6 +140,7 @@ def test_gallery_401_without_session(tmp_path):
     assert anon.get("/api/queue").status_code == 401
     assert anon.get("/api/variants/abc/v01.mp4").status_code == 401
     assert anon.get("/api/sources/abc/source").status_code == 401
+    assert anon.get("/api/sources/abc/downloads").status_code == 401
 
 
 def test_uninvited_google_email_does_not_set_cookie(tmp_path):
@@ -244,6 +245,7 @@ def test_new_workspace_invite_isolates_galleries(tmp_path):
     assert ops.get("/api/gallery").json() == []
     assert ops.get(f"/api/variants/{source_id}/{filename}").status_code == 404
     assert ops.get(f"/api/sources/{source_id}/source").status_code == 404
+    assert ops.get(f"/api/sources/{source_id}/downloads").status_code == 404
     assert anon.get("/api/gallery").status_code == 401
 
     ops_job = ops.post(

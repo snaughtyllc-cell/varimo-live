@@ -567,6 +567,7 @@ def create_app(
     instagram_fetch_insights: Callable[..., dict] | None = None,
     stripe_gateway: Any = None,
     billing_environ: Mapping[str, str] | None = None,
+    runner_factory: Callable | None = None,
 ) -> FastAPI:
     if store is None:
         store = JobStore(Workspace("./.vmdata"), LocalRunner())
@@ -607,7 +608,7 @@ def create_app(
             object_store=getattr(fallback_store, "_object_store", None),
             gallery_keep_jobs=getattr(fallback_store, "_keep", None),
             gallery_keep_hours=getattr(fallback_store, "_keep_hours", None),
-            quota_factory=quota_factory,
+            quota_factory=quota_factory, runner_factory=runner_factory,
         )
         auth_secret = load_or_create_secret(
             os.path.join(auth_dir, "secret"),
@@ -1360,6 +1361,9 @@ def create_app(
     async def tenant_middleware(request: Request, call_next):
         token = tenant_cv.set(None)
         try:
+            # Dedicated routes authenticate their own narrowly scoped worker token.
+            if getattr(app.state, "mini_worker_enabled", False) and request.url.path.startswith("/api/mini-worker/"):
+                return await call_next(request)
             if not auth_on or tenants is None or hub is None:
                 if request.url.path == "/api/hq/jobs" or request.url.path.startswith("/api/hq/jobs/"):
                     return JSONResponse({"detail": "HQ API disabled"}, status_code=404)

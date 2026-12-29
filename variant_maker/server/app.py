@@ -2645,6 +2645,31 @@ def create_app(
             unchanged=stats["unchanged"],
         )
 
+    @app.get("/api/sources/{source_id}/downloads")
+    def source_downloads(source_id: str) -> dict:
+        """Gallery's download plan, scoped to the authenticated tenant's source.
+
+        Use the existing same-origin file and ZIP endpoints so session checks
+        apply to each download. Never offer a zero-byte or missing file.
+        """
+        loc = store._locate(source_id)
+        if loc is None:
+            raise HTTPException(status_code=404, detail="source not found")
+        _, source = loc
+        store._pull_missing_outputs(source_id)
+        files = []
+        sid = quote(source_id, safe="")
+        for v in source.variants:
+            if not is_shipped(v.status) or not v.filename:
+                continue
+            path = store.find_variant(source_id, v.filename)
+            if not path or not os.path.isfile(path) or os.path.getsize(path) <= 0:
+                continue
+            files.append({"filename": v.filename, "index": v.index,
+                          "url": f"/api/variants/{sid}/{quote(v.filename, safe='')}"})
+        return {"source_id": source_id, "files": files,
+                "zip_url": f"/api/sources/{sid}/zip" if files else None}
+
     @app.get("/api/sources/{source_id}/zip")
     def source_zip(source_id: str):
         path = store.zip_ok_variants(source_id)

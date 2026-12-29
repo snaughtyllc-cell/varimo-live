@@ -642,6 +642,25 @@ def test_rewrite_source_captions_http(tmp_path):
     assert "copy 1 of" not in "\n".join(caps).lower()
 
 
+def test_source_download_plan_returns_only_ready_shipped_files(tmp_path):
+    client, store = _client(tmp_path, plan={3: "corrupt"})
+    job_id = client.post("/api/jobs", files=[("files", ("test.mp4", b"x", "video/mp4"))], data={"count":"3"}).json()["job_id"]
+    store.wait(job_id, timeout=5)
+    sid = client.get(f"/api/jobs/{job_id}").json()["sources"][0]["source_id"]
+    _, source = store._locate(sid)
+    # The fake runner writes empty placeholder files; materialize just the first.
+    ready = next(v for v in source.variants if v.index == 1)
+    path = store.find_variant(sid, ready.filename)
+    with open(path, "wb") as f: f.write(b"fake nonempty MP4")
+    response = client.get(f"/api/sources/{sid}/downloads")
+    assert response.status_code == 200
+    assert response.json() == {"source_id":sid,"files":[{"filename": ready.filename,"index":1,"url":f"/api/variants/{sid}/{ready.filename}"}],"zip_url":f"/api/sources/{sid}/zip"}
+    assert client.get(f"/api/sources/{sid}/zip").status_code == 200
+    os.remove(path)
+    assert client.get(f"/api/sources/{sid}/downloads").json() == {"source_id":sid,"files":[],"zip_url":None}
+    assert client.get("/api/sources/not-a-source/downloads").status_code == 404
+
+
 def test_zip_contains_ok_variants(tmp_path):
     client, store = _client(tmp_path, plan={2: "best_effort"})
     job_id = client.post("/api/jobs",

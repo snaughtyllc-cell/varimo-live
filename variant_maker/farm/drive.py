@@ -7,8 +7,11 @@ adapter lazy-imports the google libs (the optional [farm] extra) so the engine s
 from __future__ import annotations
 
 import os
+import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+
+DRIVE_HTTP_TIMEOUT_S = 45
 
 FOLDER_MIME = "application/vnd.google-apps.folder"
 VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}
@@ -105,7 +108,8 @@ class GoogleDrive(DriveClient):
 
     def __init__(self, service_account_json: str | None = None, *,
                  oauth_token: str | None = None, service=None):
-        self._service = service
+        self._injected_service = service
+        self._thread_service = threading.local()
         self._sa_json = service_account_json
         self._oauth_token = oauth_token
 
@@ -124,9 +128,15 @@ class GoogleDrive(DriveClient):
 
     @property
     def service(self):
-        if self._service is None:
-            self._service = self._build_service()
-        return self._service
+        if self._injected_service is not None:
+            return self._injected_service
+        # A Google API Resource shares its httplib2 transport across requests.
+        # Background exports and interactive requests must not share that transport.
+        service = getattr(self._thread_service, "resource", None)
+        if service is None:
+            service = self._build_service()
+            self._thread_service.resource = service
+        return service
 
     def _build_service(self):
         if self._oauth_token:
@@ -138,21 +148,28 @@ class GoogleDrive(DriveClient):
     @staticmethod
     def _build_service_account(sa_json: str):  # pragma: no cover - needs google libs + creds
         from google.oauth2 import service_account
-        from googleapiclient.discovery import build
 
         creds = service_account.Credentials.from_service_account_file(sa_json, scopes=SCOPES)
-        return build("drive", "v3", credentials=creds, cache_discovery=False)
+        return GoogleDrive._build_resource(creds)
 
     @staticmethod
     def _build_oauth(token_path: str):  # pragma: no cover - needs google libs + a token
         from google.auth.transport.requests import Request
         from google.oauth2.credentials import Credentials
-        from googleapiclient.discovery import build
 
         creds = Credentials.from_authorized_user_file(token_path, SCOPES)
         if not creds.valid and creds.refresh_token:
             creds.refresh(Request())  # long-lived refresh token keeps the worker headless
-        return build("drive", "v3", credentials=creds, cache_discovery=False)
+        return GoogleDrive._build_resource(creds)
+
+    @staticmethod
+    def _build_resource(credentials):  # pragma: no cover - needs google libs
+        from google_auth_httplib2 import AuthorizedHttp
+        from googleapiclient.discovery import build
+        from httplib2 import Http
+
+        transport = AuthorizedHttp(credentials, http=Http(timeout=DRIVE_HTTP_TIMEOUT_S))
+        return build("drive", "v3", http=transport, cache_discovery=False)
 
     def list_files(self, folder_id: str) -> list[DriveFile]:
         files, token = [], None

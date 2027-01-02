@@ -4,6 +4,8 @@ No real Google here. The FakeDrive is backed by REAL local files so the engine c
 process downloads and we can verify uploaded bytes round-trip.
 """
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 
@@ -175,3 +177,35 @@ def test_trash_removes_from_list(tmp_path):
 def test_drive_client_requires_get_file_and_trash():
     assert hasattr(d.DriveClient, "get_file")
     assert hasattr(d.DriveClient, "trash")
+
+
+def test_google_drive_does_not_share_real_service_between_threads(monkeypatch):
+    drive = d.GoogleDrive(oauth_token="unused.json")
+    monkeypatch.setattr(drive, "_build_service", object)
+    both_started = Barrier(2, timeout=5)
+
+    def use_service():
+        service = drive.service
+        both_started.wait()
+        assert drive.service is service
+        return service
+
+    main_service = drive.service
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(use_service)
+        second = pool.submit(use_service)
+        results = (first.result(timeout=10), second.result(timeout=10))
+    assert results[0] is not results[1]
+    assert all(service is not main_service for service in results)
+    assert drive.service is main_service
+
+
+def test_google_drive_resource_uses_bounded_http_transport():
+    pytest.importorskip("googleapiclient")
+    from google.oauth2.credentials import Credentials
+
+    drive = d.GoogleDrive._build_resource(Credentials(token="unit-test-unused"))
+    try:
+        assert drive._http.http.timeout == d.DRIVE_HTTP_TIMEOUT_S
+    finally:
+        drive.close()
